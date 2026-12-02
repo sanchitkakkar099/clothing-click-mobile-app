@@ -16,23 +16,45 @@ class orders extends Model
     // Sent to the app with every order: pickup progress worked out from the order time.
     protected $appends = ['pickup_status', 'processing_at', 'pickup_at'];
 
-    // Pickup orders: "purchased" for the first 2 hours, then "processing", and "pickup"
-    // (ready to collect) 3 hours after the order. Null for delivery orders.
-    const PROCESSING_AFTER_HOURS = 2;
-    const PICKUP_AFTER_HOURS = 3;
+    // Pickup orders: "purchased" for the first 5 minutes, then "processing", and "pickup"
+    // (ready to collect) 10 minutes after the order. Null for delivery orders.
+    const PROCESSING_AFTER_MINUTES = 5;
+    const PICKUP_AFTER_MINUTES = 10;
 
     public function getProcessingAtAttribute()
     {
         return ($this->type_of_order == 2 && $this->created_at)
-            ? $this->created_at->copy()->addHours(self::PROCESSING_AFTER_HOURS)->toDateTimeString()
+            ? $this->created_at->copy()->addMinutes(self::PROCESSING_AFTER_MINUTES)->toDateTimeString()
             : null;
     }
 
     public function getPickupAtAttribute()
     {
         return ($this->type_of_order == 2 && $this->created_at)
-            ? $this->created_at->copy()->addHours(self::PICKUP_AFTER_HOURS)->toDateTimeString()
+            ? $this->created_at->copy()->addMinutes(self::PICKUP_AFTER_MINUTES)->toDateTimeString()
             : null;
+    }
+
+    // The app shows order_details.id as the order number, so send the Shopify order number
+    // there (#1108 -> 1108) and keep our own id in app_order_id. Orders without a Shopify
+    // number keep their own id.
+    public function toAppArray()
+    {
+        $data = $this->toArray();
+        $data['app_order_id'] = $this->id;
+        $number = ltrim((string) $this->shopify_order_number, '#');
+        if (ctype_digit($number)) {
+            $data['id'] = (int) $number;
+        }
+        return $data;
+    }
+
+    // The app sends back the id it was given: a Shopify order number (looked up within the
+    // buyer's own orders) or, for orders without one, our own id.
+    public static function findForApp($id, $buyerId)
+    {
+        return self::where('buyer_id', $buyerId)->where('shopify_order_number', '#' . $id)->first()
+            ?? self::find($id);
     }
 
     public function getPickupStatusAttribute()
@@ -40,11 +62,11 @@ class orders extends Model
         if ($this->type_of_order != 2 || !$this->created_at) {
             return null;
         }
-        $hours = $this->created_at->diffInMinutes(now()) / 60;
-        if ($hours >= self::PICKUP_AFTER_HOURS) {
+        $minutes = $this->created_at->diffInMinutes(now());
+        if ($minutes >= self::PICKUP_AFTER_MINUTES) {
             return 'pickup';
         }
-        return $hours >= self::PROCESSING_AFTER_HOURS ? 'processing' : 'purchased';
+        return $minutes >= self::PROCESSING_AFTER_MINUTES ? 'processing' : 'purchased';
     }
 
 }

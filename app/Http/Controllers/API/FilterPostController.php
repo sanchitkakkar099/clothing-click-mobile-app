@@ -506,7 +506,7 @@ if ($categoriesToProcess) {
 
 			$response = $order;
 
-            return $this->SendResponse($order, 'Order created successfully', 200);
+            return $this->SendResponse($order->toAppArray(), 'Order created successfully', 200);
 
         }catch(\Exception $e){
             return $this->SendResponse($e, $e->getMessage(), 500);
@@ -527,7 +527,7 @@ if ($categoriesToProcess) {
 				//print_r($post);exit;
 				$seller_details = User::getOrderAPIsellerData($order->seller_id); 
 				$res['product_details'] = $post;
-				$res['order_details'] = $order;
+				$res['order_details'] = $order->toAppArray();
 				$res['seller_details'] = $seller_details;
 				$response[]= $res;
 			}
@@ -550,12 +550,12 @@ if ($categoriesToProcess) {
         }
 
         try{
-            $order = orders::find($all['order_id']);
+            $order = orders::findForApp($all['order_id'], Auth::user()->id);
 			$post = posts::getOrderPostDetails($order->product_id,$order->variant_id);
 			$seller_details = User::getOrderAPIsellerData($order->seller_id);
 			$address = user_addresses::find($order->shipping_address_id);
 			$res['product_details'] = $post;
-			$res['order_details'] = $order;
+			$res['order_details'] = $order->toAppArray();
 			$res['seller_details'] = $seller_details;
 			$res['shipping_address'] ='';
 			$res['pickup_address'] ='';
