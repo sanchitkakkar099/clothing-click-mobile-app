@@ -46,6 +46,11 @@ class orders extends Model
         if (ctype_digit($number)) {
             $data['id'] = (int) $number;
         }
+        // The app shows "status", so pickup orders send their timed progress there
+        // (Purchased -> Processing -> Pickup). The stored status is not changed.
+        if ($this->pickup_status) {
+            $data['status'] = ucfirst($this->pickup_status);
+        }
         return $data;
     }
 
