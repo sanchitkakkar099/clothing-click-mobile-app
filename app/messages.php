@@ -20,6 +20,8 @@ class messages extends Model
         'is_delete' => 'integer',
         'post_id' => 'integer',
         'is_read' => 'integer',
+        'is_system' => 'integer',
+        'visible_to_user_id' => 'integer',
     ];
 
     public function post()

@@ -46,6 +46,7 @@ class NotificationController extends APIResponseController {
                 $userId = null;
                 $postId = null;
                 $sellerId = null;
+                $senderUserId = null;
                 $earnedCoin = null;
                 $followRequestId = null;
                 $saveSearchId = null;
@@ -141,6 +142,19 @@ class NotificationController extends APIResponseController {
                     $postId = ($message)?$message->post_id:null;
                     $userId = $notification->resource_id;
                     
+                }elseif($notification->type == 'REVIEW_RECEIVED' || $notification->type == 'REVIEW_PUBLISHED'){
+                    // reviews: never any rating values; REVIEW_RECEIVED opens the chat holding the Rate User card
+                    $user = User::whereNotIn('id',$blockedByUsers)->find($notification->resource_id);
+                    if($user){
+                        $userPhoto = ($user->photo !=null)?ResizeImage($user->photo ?? null,500,500):'';
+                        $username = $user->username ?? null;
+                        $name = $user->name ?? null;
+                        $userId = $user->id;
+                    }
+                    if($notification->type == 'REVIEW_RECEIVED'){
+                        $postId = $notification->resource_id_two;
+                        $senderUserId = $notification->resource_id;
+                    }
                 }elseif($notification->type == 'CUSTOM_NOTIFICATION'){
                     $customNotification = custom_notifications::find($notification->resource_id);         
                     if(!$customNotification){
@@ -169,6 +183,7 @@ class NotificationController extends APIResponseController {
                     'role_id' => $roleId,
                     'post_id' => $postId,
                     'seller_id' => $sellerId,
+                    'sender_user_id' => $senderUserId,
                     'follow_request_id' => $followRequestId,
                     'earned_coin' => $earnedCoin,
                     'save_search_id' => $saveSearchId,

@@ -12,10 +12,14 @@ use App\posts;
 use App\User;
 use App\user_notifications;
 use App\images;
+use App\Services\ReviewService;
+use App\Services\DuplicateReviewException;
 
 
 class ReviewController extends APIResponseController {
 
+    // Reviews list: published reviews only. Purchased tab (type 1) = reviews of the user as a buyer,
+    // Sold tab (type 2) = as a seller. No item photos/names are sent for these rows.
     public function index(Request $request)
     {
         try{
@@ -31,43 +35,36 @@ class ReviewController extends APIResponseController {
                 return $this->SendResponse(null, $validator->messages()->first(), 400);
             }
 
-            $reviews = reviews::has('user')->has('reviewBy')->with('post')
-                        ->where('user_id',$all['user_id'])
-                        ->whereHas('post',function($q) use($all) {
-                            if($all['type'] == 1){
-                                $q->where('user_id','!=',$all['user_id']);
-                            }else{
-                                $q->where('user_id',$all['user_id']);
-                            }
-                        })->orderBy('created_at', 'desc')
+            $published = function () use ($all) {
+                return reviews::has('user')->has('reviewBy')
+                    ->where('user_id', $all['user_id'])
+                    ->where('status', 'published');
+            };
+
+            $reviews = $published()->with('reviewBy')
+                        ->where('reviewed_role', $all['type'] == 1 ? 'buyer' : 'seller')
+                        ->orderBy('created_at', 'desc')
                         ->paginate(config('constants.API_PER_PAGE_RECORDS'));
             
             $data = [];
-			//echo "<pre>";print_r($reviews);exit;
             foreach($reviews as $review){
-				$post = posts::find($review->post_id);
                 array_push($data,[
                     'id' => $review->id,
                     'review_by' => $review->review_by,
                     'review_by_name' => ($review->reviewBy)?$review->reviewBy->name:null,
                     'review_by_photo' => ($review->reviewBy && $review->reviewBy->photo !=null)?ResizeImage($review->reviewBy->photo,500,500):'',
-                    'rating' => $review->rating,
-					'photo' => posts::getImages($post->images,true),
-
-                    'review' => $review->review ?? null,
+                    'rating' => (int) $review->rating,
+                    'review' => $review->review ?? '',
+                    // null for legacy reviews: the app then hides the badges
+                    'punctuality' => $review->punctuality,
+                    'communication' => $review->communication,
+                    'honesty' => $review->honesty,
                     'created_at' => date('Y-m-d H:i:s',strtotime($review->created_at))
                 ]);
             }
 
-            $res['total_buyer_review'] = reviews::has('user')->has('reviewBy')->with('post')->where('user_id',$all['user_id'])
-                                        ->whereHas('post',function($q) use($all) {
-                                            $q->where('user_id','!=',$all['user_id']);
-                                        })->count();
-
-            $res['total_seller_review'] = reviews::has('user')->has('reviewBy')->with('post')->where('user_id',$all['user_id'])
-                                        ->whereHas('post',function($q) use($all) {
-                                            $q->where('user_id',$all['user_id']);
-                                        })->count();
+            $res['total_buyer_review'] = $published()->where('reviewed_role', 'buyer')->count();
+            $res['total_seller_review'] = $published()->where('reviewed_role', 'seller')->count();
 
             $res['currentPage'] = $reviews->currentPage();
             $res['hasMorePages'] = $reviews->hasMorePages();
@@ -80,52 +77,102 @@ class ReviewController extends APIResponseController {
         }
     }
 
+    // Rating screen, Done. The pair must be unlocked; one review per reviewer -> user, forever.
+    // The review stays pending (hidden) until the other person reviews back or 7 days pass.
     public function create(Request $request)
     {
         try{
             $all = $request->all();
+            $me = (int) Auth::id();
+            if (!$me) {
+                return $this->SendResponse(null, 'Please log in again.', 401);
+            }
 
             $validator = Validator::make($all, [
                 'user_id' => 'required|numeric',
                 'post_id' => 'required|numeric',
-                'rating' => 'required|numeric|min:0|max:5',
-                'review' => 'nullable|string',
-                'type' => 'required|numeric'
             ]);
-            
             if ($validator->fails()) {
-                return $this->SendResponse(null, $validator->messages()->first(), 400);
+                return $this->SendResponse(null, $validator->messages()->first(), 422);
+            }
+            $userId = (int) $all['user_id'];
+
+            if ($userId === $me) {
+                return $this->SendResponse(null, "You can't review yourself.", 422);
+            }
+            if (!ReviewService::eligibility($me, $userId)) {
+                return $this->SendResponse(null, 'Reviews are not unlocked for this user yet.', 422);
+            }
+            if (reviews::where('review_by', $me)->where('user_id', $userId)->exists()) {
+                return $this->SendResponse(null, 'You have already reviewed this user.', 409);
             }
 
-            if($all['type'] == 2){
-
-                posts::find($all['post_id'])->update(['sold_user_id' => $all['user_id']]);
-                
-                user_notifications::create([
-                    'type' => 'RATE_SELLER',
-                    'user_id' => $all['user_id'],
-                    'resource_id' => Auth::id(),
-                    'resource_id_two' => $all['post_id'],
-                    'title' => 'Rate Seller'
-                ]);
-                $_getUser = User::with('notificationSetting')->find($all['user_id']);
-                if($_getUser && $_getUser->notificationSetting && $_getUser->notificationSetting->is_rating == 1){
-                    SendFirebaseNotification('Rate Seller','Please share your feedback for your recent purchase.',getUsersFCMTokens($all['user_id']),['seller_id' => Auth::id(), 'post_id' => $all['post_id'], 'type' => 'RATE_SELLER','u_id'=>$all['user_id']]);
-                }
-                
-            }else{
-                user_notifications::where([['type','RATE_SELLER'],['user_id',Auth::user()->id],['resource_id',$all['user_id']],['resource_id_two',$all['post_id']]])->update(['is_delete' => 1]);
-            }
-    
-            reviews::create([
-                'user_id' => $all['user_id'],
-                'post_id' => $all['post_id'],
-                'rating' => $all['rating'],
-                'review' => $all['review'] ?? null,
-                'review_by' => Auth::user()->id
+            // the app sends numbers as strings ("4"); both are accepted
+            $values = Validator::make($all, [
+                'rating' => 'required|integer|between:1,5',
+                'punctuality' => 'required|integer|in:1,2,3',
+                'communication' => 'required|integer|in:1,2,3',
+                'honesty' => 'required|integer|in:1,2,3',
+                'reviewed_role' => 'required|in:buyer,seller',
+                'review' => 'nullable|string',
             ]);
-    
-            return $this->SendResponse(null, 'Review added successfully.', 200);
+            if ($values->fails()) {
+                return $this->SendResponse(null, 'Please complete all ratings.', 422);
+            }
+
+            try {
+                ReviewService::submitReview($me, $all);
+            } catch (DuplicateReviewException $e) {
+                return $this->SendResponse(null, 'You have already reviewed this user.', 409);
+            }
+
+            // an old "Rate Seller" reminder for this user/listing is no longer needed
+            user_notifications::where([['type','RATE_SELLER'],['user_id',$me],['resource_id',$userId],['resource_id_two',$all['post_id']]])->update(['is_delete' => 1]);
+
+            return $this->SendResponse([
+                'review_status' => ReviewService::reviewStatus($me, $userId, null, $all['reviewed_role']),
+            ], 'Thanks! Your review has been submitted.', 200);
+        }catch(\Exception $e){
+            return $this->SendResponse(null, $e->getMessage(), 500);
+        }
+    }
+
+    // "Who bought it?" list after marking an item sold: the selected buyer unlocks reviews for the pair.
+    public function unlockSold(Request $request)
+    {
+        try{
+            $all = $request->all();
+            $me = (int) Auth::id();
+            if (!$me) {
+                return $this->SendResponse(null, 'Please log in again.', 401);
+            }
+
+            $validator = Validator::make($all, [
+                'post_id' => 'required|numeric',
+                'buyer_id' => 'required|numeric',
+            ]);
+            if ($validator->fails()) {
+                return $this->SendResponse(null, $validator->messages()->first(), 422);
+            }
+
+            $post = posts::find($all['post_id']);
+            if (!$post || (int) $post->user_id !== $me) {
+                return $this->SendResponse(null, 'You can only do this for your own listing.', 403);
+            }
+            $buyerId = (int) $all['buyer_id'];
+            if ($buyerId === $me) {
+                return $this->SendResponse(null, "You can't choose yourself as the buyer.", 422);
+            }
+            if (!User::where('id', $buyerId)->exists()) {
+                return $this->SendResponse(null, 'This buyer could not be found.', 422);
+            }
+
+            $post->update(['sold_user_id' => $buyerId]);
+            ReviewService::unlockPair($me, $buyerId, $post->id, 'sold');
+
+            return $this->SendResponse([
+                'review_status' => ReviewService::reviewStatus($me, $buyerId, $post->id, 'buyer'),
+            ], 'Reviews unlocked', 200);
         }catch(\Exception $e){
             return $this->SendResponse(null, $e->getMessage(), 500);
         }
@@ -161,8 +208,8 @@ class ReviewController extends APIResponseController {
                 'name' => $user->name,
                 'username' => $user->username,
                     'photo' => ($user->photo !=null)?ResizeImage($user->photo,500,500):null,
-                'avg_review' => round($user->reviews()->avg('rating'),2),
-                'total_reviews' => $user->reviews()->count(),
+                'avg_review' => round($user->reviews()->where('status','published')->avg('rating'),2),
+                'total_reviews' => $user->reviews()->where('status','published')->count(),
                 'total_posts' => $user->posts()->where([['is_active',1],['is_delete',0]])->count(),
                 'location' => $user->locations()->where([['is_active',1],['is_delete',0],['is_default',1]])->select('id','address','city','area','postal_code','latitude','longitude')->orderby('id','desc')->first()
             ];
@@ -177,6 +224,9 @@ class ReviewController extends APIResponseController {
                 'price_type' => $post->price_type,
                 'price_type_name' => ($post->priceType)?$post->priceType->name:null,
             ];
+
+            // the app leaves the rating screen when my_review is not "none"
+            $res['review_status'] = ReviewService::reviewStatus(Auth::id(), $user->id, $post->id);
     
             return $this->SendResponse($res, 'Success.', 200);
         }catch(\Exception $e){

@@ -24,6 +24,8 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule)
     {
+        // review system: publish one-sided reviews older than REVIEW_BLIND_DAYS
+        $schedule->command('reviews:publish-pending')->hourly()->withoutOverlapping();
         // $schedule->command('inspire')
         //          ->hourly();
     }

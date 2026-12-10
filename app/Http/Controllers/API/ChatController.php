@@ -12,6 +12,7 @@ use App\posts;
 use App\User;
 use App\images;
 use App\user_notifications;
+use App\Services\ReviewService;
 
 class ChatController extends APIResponseController {
 
@@ -53,7 +54,7 @@ class ChatController extends APIResponseController {
 
               $blockedByUsers2 = Auth::user()->getBlockedUsers()->pluck('blocked_user_id')->toArray();
               $blockedByUsers = array_merge($blockedByUsers1,$blockedByUsers2);
-            $postids = messages::whereNotIn('sender_user_id',$blockedByUsers)->whereNotIn('receiver_user_id',$blockedByUsers)->has('sender')->has('receiver')->where(function($q){
+            $postids = messages::where('is_system',0)->whereNotIn('sender_user_id',$blockedByUsers)->whereNotIn('receiver_user_id',$blockedByUsers)->has('sender')->has('receiver')->where(function($q){
                         $q->where('receiver_user_id',Auth::user()->id)
                         ->orwhere('sender_user_id',Auth::user()->id);
                     })
@@ -68,7 +69,7 @@ class ChatController extends APIResponseController {
                             // dd($getdeleted);
                         }
                     
-                    $unreadMessages = messages::has('sender')->has('receiver')->where(function($q){
+                    $unreadMessages = messages::where('is_system',0)->has('sender')->has('receiver')->where(function($q){
                         $q->where('receiver_user_id',Auth::user()->id)
                         ->orwhere('sender_user_id',Auth::user()->id);
                     })->where(function($q) use($getdeleted){
@@ -107,7 +108,7 @@ class ChatController extends APIResponseController {
                 }  
                 $mergeBlockList = array_merge($blockedByUsers,$blockedUsers);
                 
-				$messages_ids = messages::whereNotIn('sender_user_id',$mergeBlockList)->whereNotIn('receiver_user_id',$mergeBlockList)->has('sender')->has('receiver')->with('post')->where(function($q){
+				$messages_ids = messages::where('is_system',0)->whereNotIn('sender_user_id',$mergeBlockList)->whereNotIn('receiver_user_id',$mergeBlockList)->has('sender')->has('receiver')->with('post')->where(function($q){
                         $q->where('sender_user_id',Auth::user()->id)
                         ->orwhere('receiver_user_id',Auth::user()->id);
                     })
@@ -149,7 +150,7 @@ class ChatController extends APIResponseController {
         //     $q->where('user_id',Auth::user()->id)->where('is_delete',0);
         // })->groupby('post_id')->count();
 
-        $buyingNotRead = messages::with('post')->where([['receiver_user_id',Auth::user()->id],['is_read',0]])->whereHas('post',function($q) use($all) {
+        $buyingNotRead = messages::where('is_system',0)->with('post')->where([['receiver_user_id',Auth::user()->id],['is_read',0]])->whereHas('post',function($q) use($all) {
             $q->where('user_id','!=',Auth::user()->id)->where('is_delete',0)->whereDoesntHave('messagedeleted');
         })->groupby('post_id')->count();
         
@@ -157,14 +158,14 @@ class ChatController extends APIResponseController {
         foreach($sort_messages as $message){
             
             if($all['type'] == 2){
-                $isRead = messages::where([['post_id',$message->post_id],['sender_user_id',$message->sender_user_id],['is_active',1],['is_delete',0],['receiver_user_id',Auth::user()->id]])->orderby('id','desc')->first();
+                $isRead = messages::where('is_system',0)->where([['post_id',$message->post_id],['sender_user_id',$message->sender_user_id],['is_active',1],['is_delete',0],['receiver_user_id',Auth::user()->id]])->orderby('id','desc')->first();
                 if(!empty($isRead)){
                     $isRead = $isRead->is_read;
                 }else{
                     $isRead = 1;
                 }                
             }else{
-                $isRead = messages::where([['post_id',$message->post_id],['is_active',1],['is_delete',0],['receiver_user_id',Auth::user()->id]])->orderby('id','desc')->first();
+                $isRead = messages::where('is_system',0)->where([['post_id',$message->post_id],['is_active',1],['is_delete',0],['receiver_user_id',Auth::user()->id]])->orderby('id','desc')->first();
                 if(!empty($isRead)){
                     $isRead = $isRead->is_read;
                 }else{
@@ -192,7 +193,7 @@ class ChatController extends APIResponseController {
                     //     })->orderby('created_at','desc')->first();  
 
             }else{
-            $lastMessage = messages::where('post_id',$message->post_id)->where(function($q){
+            $lastMessage = messages::where('is_system',0)->where('post_id',$message->post_id)->where(function($q){
                         $q->where('sender_user_id',Auth::user()->id)
                         ->orwhere('receiver_user_id',Auth::user()->id);
                     })->orderby('created_at','desc')->first();                
@@ -330,6 +331,14 @@ class ChatController extends APIResponseController {
                 'created_at' => \Carbon\Carbon::now(),                
             ]);
 
+            // Reviews: count chat turns (unlock at REVIEW_UNLOCK_TURNS) or add a pending Rate User
+            // card. Never lets a problem here stop the message.
+            try {
+                ReviewService::afterMessage(Auth::user()->id, (int) $all['receiver_id'], $post->id);
+            } catch (\Throwable $e) {
+                \Log::error('Review turn count failed: ' . $e->getMessage());
+            }
+
             $delete_msg_post = messagedelete::where('post_id', $post->id)->where('deleted_by', $all['receiver_id'])->where('deleted_for', Auth::user()->id)->first();
             if($delete_msg_post){
             $delete_msg_post->delete();                
@@ -447,12 +456,14 @@ class ChatController extends APIResponseController {
             //             ->where('post_id',$all['post_id']);
             //** start update by mahesh                        
             if($senderId !=null){
-            $messages = messages::has('sender')->has('receiver')->with('post')->where('post_id',$all['post_id'])->where(function($q)use($senderId, $all){
+            $messages = messages::has('sender')->has('receiver')->with('post')->where('post_id',$all['post_id'])->where(function($pair)use($senderId, $all){
+                        $pair->where(function($q)use($senderId, $all){
                             $q->where('receiver_user_id',Auth::user()->id)
                             ->where('sender_user_id', $senderId)->where('post_id',$all['post_id']);
                         })->Orwhere(function($q)use($senderId,$all){
                             $q->where('sender_user_id',Auth::user()->id)
                             ->where('receiver_user_id', $senderId)->where('post_id',$all['post_id']);
+                        });
                         }); 
                         if(isset($all['m_test'])){
                         //    dd(Auth::user()->id, $messages->get());
@@ -465,6 +476,10 @@ class ChatController extends APIResponseController {
                         ->where('post_id',$all['post_id']);                
             }
             //** end
+            // review system messages: rate_user is for both users, review_received only for the reviewed user
+            $messages->where(function($q){
+                $q->whereNull('visible_to_user_id')->orWhere('visible_to_user_id', Auth::user()->id);
+            });
             $messages  = $messages->orderby('id','desc')->paginate(50); 
             $res = [
                 'currentPage' => $messages->currentPage(),
@@ -513,12 +528,18 @@ class ChatController extends APIResponseController {
 			}else{}
 			
 
+                 if($message->is_system){
+                    $type = $message->type; // rate_user / review_received
+                 }
                  array_push($messageData,[
                     'id' => $message->id,
                     'sender_user_id' => $message->sender_user_id,
                     'receiver_user_id' => $message->receiver_user_id,
+                    'post_id' => $message->post_id,
                     'message' => $message->message ?? '',
 					'type'=> $type,
+                    'is_system' => (int) $message->is_system,
+                    'visible_to_user_id' => $message->visible_to_user_id,
 					'thumbnail'=> $thumbnail,
                     'file' => $url,
                     'is_read' => $message->is_read,
@@ -543,6 +564,12 @@ class ChatController extends APIResponseController {
             $res['buyer'] = $buyer;
             $res['receiver_id'] = $receiverId;
             $res['messages'] = $messageData;
+
+            // review state between me and the other person in this chat
+            $otherId = $senderId ?: $receiverId;
+            $res['review_status'] = ($otherId && (int) $otherId !== (int) Auth::user()->id)
+                ? ReviewService::reviewStatus(Auth::user()->id, $otherId, $post->id)
+                : null;
 
             return $this->SendResponse($res, 'Success', 200);
             

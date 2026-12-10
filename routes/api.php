@@ -151,6 +151,7 @@ Route::group(['middleware' => $middlewares, 'namespace' => 'API', 'prefix' => 'v
     Route::post('reviews', 'ReviewController@index');
     Route::post('review/add', 'ReviewController@create');
     Route::post('review/user_post/details', 'ReviewController@userPostDetails');
+    Route::post('review/unlock_sold', 'ReviewController@unlockSold');
 
     //Notifications
     Route::post('notifications', 'NotificationController@index');

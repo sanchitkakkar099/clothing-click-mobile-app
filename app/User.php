@@ -10,6 +10,7 @@ use App\user_sizes;
 use App\size;
 use App\user_favourite_brands;
 use App\posts;
+use App\reviews;
 use App\store_details;
 use App\user_reviews;
 use App\user_blocked_users;
@@ -23,7 +24,7 @@ class User extends Authenticatable
     use HasApiTokens,Notifiable;
 
     protected $fillable = [
-        'name', 'email','facebook_id','instagram_id','google_id','twitter_id','apple_id', 'password','phone','is_active','phone_verified_at','email_verified_at', 'role_id','location_id','username','photo','is_active','is_private','is_delete','user_selected_gender','country_code','country_prefix','website','bio','is_findlocation_on','coins','is_chat','is_order', 'stripe_customer_id', 'is_premium_user', 'is_premium_activated', 'premium_end_at','is_phone_show','is_email_show','access_code','is_first_login', 'last_login'
+        'name', 'email','facebook_id','instagram_id','google_id','twitter_id','apple_id', 'password','phone','is_active','phone_verified_at','email_verified_at', 'role_id','location_id','username','photo','is_active','is_private','is_delete','user_selected_gender','country_code','country_prefix','website','bio','is_findlocation_on','coins','is_chat','is_order', 'stripe_customer_id', 'is_premium_user', 'is_premium_activated', 'premium_end_at','is_phone_show','is_email_show','access_code','is_first_login', 'last_login','show_email_on_app','address_visible'
     ];
 
     protected $casts = [
@@ -39,6 +40,7 @@ class User extends Authenticatable
         'is_premium_user' => 'integer',
         'is_premium_activated' => 'integer',
         'is_order' => 'integer',
+        'show_email_on_app' => 'integer',
     ];
 
     public static function getAPIUserDetails($user, $isOtherUser = false)
@@ -68,8 +70,22 @@ class User extends Authenticatable
         $user['type'] = 'user';
         $user['photo'] = !empty($user['photo']) ? ResizeImage($user['photo'], 1000, 1000, 'user_image') : null;
         $user['cover_image'] = '';
-        $user['avg_rating'] = round($user->reviews()->has('user')->has('reviewBy')->avg('rating'), 2);
-        $user['total_reviews'] = $user->reviews()->has('user')->has('reviewBy')->count();
+		$userReviewsCount = user_reviews::where('user_id', $user->id)->count();
+			$postReviewsCount = reviews::where('user_id', $user->id)->where('status', 'published')->count();
+
+			$totalReviews = $userReviewsCount + $postReviewsCount;
+
+			$userRatingSum = user_reviews::where('user_id', $user->id)->sum('rating');
+			$postRatingSum = reviews::where('user_id', $user->id)->where('status', 'published')->sum('rating');
+
+			$totalRatingSum = $userRatingSum + $postRatingSum;
+
+			$user['avg_rating'] = $totalReviews > 0
+				? round($totalRatingSum / $totalReviews, 2)
+				: 0;
+
+			$user['total_reviews'] = $totalReviews;
+
     } else {
         // Store user
         $user['type'] = 'store';
@@ -80,12 +96,18 @@ class User extends Authenticatable
             $user['store_details'] = $store_data;
             $user['store_details']['timings'] = unserialize($store_data['timings']);
         }
-        $user['avg_rating'] = round(user_reviews::where('user_id', $user->id)->avg('rating'), 2);
+       $avg = user_reviews::where('user_id', $user->id)->avg('rating');
+	 $user['avg_rating'] = $avg ? round($avg, 2) : 0;
+
+  
         $user['total_reviews'] = user_reviews::where('user_id', $user->id)->count();
     }
 
+    // punctuality / communication / honesty colours from published reviews
+    $user['reputation'] = \App\Services\ReviewService::reputation($user->id);
+
     // Follow counts
-    $user['totalFollowings'] = $user->followings()
+    $user['totalFollowings'] = $user->followings() 
         ->whereNotIn('following_user_id', $blockedUsers)
         ->has('user')
         ->where([['is_active', 1], ['is_delete', 0]])
@@ -112,7 +134,21 @@ class User extends Authenticatable
 
     // Default fields
     $user['is_requested'] = 0;
-    $user['is_following'] = 0;
+   // $user['is_following'] = 0;
+   
+    $authId = Auth::id();   // get the integer ID
+	if($authId){
+	$isFollowing = user_followers::where([
+		['is_active', 1],
+		['is_delete', 0],
+		['is_accepted', 1],
+		['user_id', $user->id],      // viewed profile
+		['follower_user_id', $authId] // current logged-in follower
+	])->exists();
+
+    $user['is_following'] = $isFollowing ? 1 : 0;}else{
+		 $user['is_following'] =0;
+	}
     $user['follow_request_id'] = null;
 
     if ($user->role_id == 2) {
@@ -123,12 +159,18 @@ class User extends Authenticatable
     $locationQuery = $user->locations()->where('is_delete', 0);
     if ($user->role_id == 1) {
         $locationQuery->where('is_default', 1);
-    }
+    
     $user['locations'] = $locationQuery
         ->select('id', 'address', 'postal_code', 'latitude', 'longitude', 'price', 'city', 'area', 'is_default', 'is_paid', 'is_active', 'expire_at')
         ->latest()
         ->take(1)
         ->get();
+	}else{ 
+		 $user['locations'] = store_details::where('user_id',$user->id)
+        ->latest()
+        ->take(1)
+        ->get();
+	}
 
     // ✅ Handle follow / follow request status
     if ($isOtherUser && Auth::check()) {
@@ -183,7 +225,7 @@ class User extends Authenticatable
 
     // Additional info for self (non-other-user)
     if (!$isOtherUser) {
-        $user['total_positive_review'] = $user->reviews()->where('rating', '>', 2)->has('reviewBy')->count();
+        $user['total_positive_review'] = $user->reviews()->where('status', 'published')->where('rating', '>', 2)->has('reviewBy')->count();
         $user['coins'] = $user->coins;
         $user['user_size'] = user_sizes::where('user_id', $user->id)->pluck('size_id')->toArray();
         $user['user_sizes_details'] = $user->getUserSizeDetails($user->id);

@@ -10,7 +10,8 @@ class reviews extends Model
     use HasFactory;
 
     protected $fillable = [
-        'user_id','rating','post_id','review','is_active','is_delete','review_by'
+        'user_id','rating','post_id','review','is_active','is_delete','review_by',
+        'punctuality','communication','honesty','reviewed_role','status','published_at'
     ];
 
     protected $casts = [
@@ -20,6 +21,9 @@ class reviews extends Model
         'is_active' => 'integer',
         'is_delete' => 'integer',
         'review_by' => 'integer',
+        'punctuality' => 'integer',
+        'communication' => 'integer',
+        'honesty' => 'integer',
     ];
 
     public function post()
