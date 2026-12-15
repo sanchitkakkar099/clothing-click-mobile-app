@@ -230,6 +230,8 @@ class User extends Authenticatable
         $user['user_size'] = user_sizes::where('user_id', $user->id)->pluck('size_id')->toArray();
         $user['user_sizes_details'] = $user->getUserSizeDetails($user->id);
         $user['user_favourite_brand'] = user_favourite_brands::getUserBrand($user->id);
+        // never null: a missing row is created with everything on
+        \App\user_notification_settings::firstOrCreate(['user_id' => $user->id]);
         $user['notificationSetting'] = $user->notificationSetting()
             ->select('is_all', 'is_save_search', 'is_chat', 'is_follower', 'is_rating', 'is_watchlist', 'is_coin')
             ->first();
@@ -261,7 +263,11 @@ class User extends Authenticatable
 
     public function notificationSetting()
     {
-        return $this->hasOne('App\user_notification_settings','user_id','id');
+        // users without a settings row are treated as "all on" (the table defaults)
+        return $this->hasOne('App\user_notification_settings','user_id','id')->withDefault([
+            'is_all' => 1, 'is_save_search' => 1, 'is_chat' => 1, 'is_follower' => 1,
+            'is_rating' => 1, 'is_watchlist' => 1, 'is_coin' => 1,
+        ]);
     }
 
     public function notifications()

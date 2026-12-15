@@ -8,6 +8,7 @@ use Validator;
 use Auth;
 use App\User;
 use App\user_logindevice_info;
+use App\Services\DeviceTokenService;
 use App\location;
 use App\general_settings;
 use App\api_otp_requests;
@@ -19,144 +20,164 @@ use App\user_notification_settings;
 use App\code;
 use App\Store;
 use DB;
+use Carbon\Carbon;
 
 class AuthController extends APIResponseController {
 
-    public function login(Request $request) {
+    public function login(Request $request)
+	{
+		$all = $request->all();
 
-        $all = $request->all();
+		$validator = Validator::make($all, [
+			'login_type'   => 'required|numeric',
+			'username'     => 'required_if:login_type,1',
+			'password'     => 'required_if:login_type,1',
+			'devices_type' => 'required',
+			'devices_name' => 'required',
+			'os'           => 'required',
+			'devices_id'   => 'required',
+			'app_version'  => 'required',
+		]);
 
-        $validator = Validator::make($request->all(), [
-            'login_type' => 'required|numeric',
-            'username' => 'required|required_if:login_type,1',
-            'password' => 'nullable|required_if:login_type,1',
-            'devices_type' => 'required',
-            'devices_token' => 'nullable',
-            'devices_name' => 'required',
-            'os' => 'required',	
-            'devices_id' => 'required',
-            'app_version' => 'required',
-        ]);
-        
-        if ($validator->fails()) {
-            return $this->SendResponse(null, $validator->messages()->first(), 400);
-        }
+		if ($validator->fails()) {
+			return $this->SendResponse(null, $validator->messages()->first(), 400);
+		}
 
-        try {
+		try {
+			$loginType = (int) $all['login_type'];
+			$loginField = 'email';
 
-            //$loginField = 'email';
-            if($all['login_type'] == 2){
-                $loginField = 'facebook_id';
-            }elseif($all['login_type'] == 3){
-                $loginField = 'twitter_id';
-            }elseif($all['login_type'] == 4){
-                $loginField = 'google_id';
-            }elseif($all['login_type'] == 5){
-                $loginField = 'apple_id';
-            }else{
-                if (filter_var($request->username, FILTER_VALIDATE_EMAIL)) {
-                    $loginField = 'email';
-					$user = User::where([['email', $all['username']],['is_delete',0]])->orderby('id','desc')->first();
-                }elseif(preg_match('/^[0-9]{10}+$/', request('username'))){
-                    $loginField = 'phone';
-                }else{
-                    $loginField = 'username';
-					$user = User::where([['username', $all['username']],['is_delete',0]])->orderby('id','desc')->first();
-                }
-				
-            }
-			$user = User::where([[$loginField, $request->username],['is_delete',0]])->orderby('id','desc')->first();
-            
-			
-			//print_r($user);exit;
-			
-            
-            if(!empty($user) && $all['login_type'] == 1){
-				//echo "In if";exit;
-                if($user->is_active == 0){
-                    return $this->SendResponse(null, 'Your account is block, please contact admin to active.', 404);                    
-                }         
-                if($all['login_type'] == 1){
-                    if (!Hash::check($all['password'], $user->password)) {
-                        return $this->SendResponse(null, 'Please enter valid credentials', 406);
-                    }
-                }
-
-                $token = $user->createToken(config('app.name'));
-				//echo config('app.name');
-				//echo "<pre>";print_r( $token); exit;
-                $user['token'] = $token->accessToken;
-
-                unset($user['created_at'],$user['updated_at'],$user['facebook_id'],$user['twitter_id'],$user['google_id'],$user['apple_id']);
-
-                $all['access_token_id'] = $token->token->id;
-                $all['appuser_id'] = $user->id;
-                user_logindevice_info::create($all);
-
-                $res = User::getAPIUserDetails($user);
-                $res['token'] = $user['token'];
-                $res['total_positive_review'] = $user->reviews()->where('rating', '>',2)->has('reviewBy')->count();
-                
-                return $this->SendResponse($res, 'Success', 200);
-
-            }elseif($user && $all['login_type'] !== 1){
-				$user = User::where([['email', $request->email],['is_delete',0]])->orderby('id','desc')->first();
-				$all[$loginField] =$request->username;
-				$all['role_id'] =1;
-				if($user){
-					$update_user = User::find($user->id)->update([$loginField => $all['username']]);
-				}else{
-					$all['is_first_login'] = 1;
-				    $user = User::create($all);
+			// Detect login field for normal login
+			if ($loginType == 1) {
+				if (filter_var($request->username, FILTER_VALIDATE_EMAIL)) {
+					$loginField = 'email';
+				} elseif (preg_match('/^[0-9]{10}$/', $request->username)) {
+					$loginField = 'phone';
+				} else {
+					$loginField = 'username';
 				}
-				$token = $user->createToken('Clothes');  
-                $user['token'] = $token->accessToken;
-
-                unset($user['created_at'],$user['updated_at'],$user['facebook_id'],$user['twitter_id'],$user['google_id'],$user['apple_id']);
-
-                $all['access_token_id'] = $token->token->id;
-                $all['appuser_id'] = $user->id;
-                user_logindevice_info::create($all);
-
-                $res = User::getAPIUserDetails($user);
-                $res['token'] = $user['token'];
-                $res['total_positive_review'] = $user->reviews()->where('rating', '>',2)->has('reviewBy')->count();
-                
-                return $this->SendResponse($res, 'Success', 200);
-			}elseif(empty($user) && $all['login_type'] !== 1){
-				$user = User::where([['email', $request->email],['is_delete',0]])->orderby('id','desc')->first();
-				$all[$loginField] =$request->username;
-				$all['role_id'] =1;
-				if($user){
-					$update_user = User::find($user->id)->update([$loginField => $all['username']]);
-				}else{ 
-				$all['is_first_login'] = 1;
-				    $user = User::create($all);
-				}
-				$token = $user->createToken('Clothes');  
-                $user['token'] = $token->accessToken;
-
-                unset($user['created_at'],$user['updated_at'],$user['facebook_id'],$user['twitter_id'],$user['google_id'],$user['apple_id']);
-
-                $all['access_token_id'] = $token->token->id;
-                $all['appuser_id'] = $user->id;
-                user_logindevice_info::create($all);
-
-                $res = User::getAPIUserDetails($user);
-                $res['token'] = $user['token'];
-                $res['total_positive_review'] = $user->reviews()->where('rating', '>',2)->has('reviewBy')->count();
-                
-                return $this->SendResponse($res, 'Success', 200);
-			}else{
-				//echo "In else";exit;
-
-            return $this->SendResponse(null, 'Look like you are not registred with us. please complete signup process.', 404);
 			}
 
-        } catch (\Exception $e) {
-            return $this->SendResponse(null, $e->getMessage(), 500);
-        }
-    }
+			// Social fields
+			$socialMap = [
+				2 => 'facebook_id',
+				3 => 'twitter_id',
+				4 => 'google_id',
+				5 => 'apple_id'
+			];
+
+			if ($loginType > 1) {
+				$loginField = $socialMap[$loginType];
+			}
+
+			// ---------- FIND USER ----------
+			$user = User::where([
+				[$loginField, $request->username],
+				['is_delete', 0]
+			])->first();
+
+			// If social login and user not found, try email merge
+			if (!$user && $loginType > 1 && !empty($request->email)) {
+				$user = User::where([
+					['email', $request->email],
+					['is_delete', 0]
+				])->first();
+			}
+
+			$creatingNewUser = false;
+
+			// ---------- HANDLE NORMAL LOGIN ----------
+			if ($loginType == 1) {
+
+				if (!$user)
+					return $this->SendResponse(null, 'Incorrect credentials', 404);
+
+				if (!Hash::check($all['password'], $user->password))
+					return $this->SendResponse(null, 'Please enter valid credentials', 406);
+
+				if ($user->is_active == 0)
+					return $this->SendResponse(null, 'Your account is blocked, please contact admin.', 404);
+			}
+
+			// ---------- SOCIAL LOGIN CREATION ----------
+			if ($loginType > 1) {
+				$socialField = $socialMap[$loginType];
+
+				if (!$user) {
+					// Create only once in lifetime
+					$creatingNewUser = true;
+					$user = User::firstOrCreate(
+						['email' => $request->email],
+						[
+							'role_id'           => 1,
+							$socialField        => $request->username,
+							'username'          => $request->username,
+							'name'              => $request->name,
+							'email_verified_at' => Carbon::now(),
+							'is_delete'         => 0,
+							'is_first_login'    => 1,
+						]
+					);
+
+					$creatingNewUser = $user->wasRecentlyCreated;
+				} else {
+					// If provider id empty then update
+					if (empty($user->{$socialField})) {
+						$user->update([$socialField => $request->username]);
+					}
+				}
+			}
+
+			// ---------- UPDATE is_first_login FOR NEXT LOGINS ----------
+			if (!$creatingNewUser) {
+				// If user already existed and logged in again → set 0 only once
+				if ($user->is_first_login == 1) {
+					$user->update(['is_first_login' => 0]);
+				}
+			}
+
+			// ---------- CREATE TOKEN ----------
+			$tokenResult = $user->createToken(config('app.name'));
+			$accessToken = $tokenResult->plainTextToken ?? $tokenResult->accessToken;
+			$accessTokenId = $tokenResult->token->id ?? null;
+
+			// ---------- DEVICE LOG ----------
+			DeviceTokenService::register($user->id, $all, $accessTokenId);
+			// social sign-up: push settings default to on
+			user_notification_settings::firstOrCreate(['user_id' => $user->id]);
+
+			// ---------- SYNC SIZES ----------
+			if (!empty($all['sizes'])) {
+				$user->userSizes()->delete();
+				foreach (explode(',', $all['sizes']) as $sizeId) {
+					if ($sizeId) { 
+						$user->userSizes()->create(['size_id' => $sizeId]);
+					}
+				}
+			}
+
+			// ---------- RESPONSE ----------
+		/* 	$user->update([
+				'user_selected_gender' => $all['gender'] ?? null,
+			]); */
+			if (!empty($all['gender'])) {
+				$user->update([
+					'user_selected_gender' => $all['gender'],
+				]);
+			}
+			$user->refresh();
+			$res = User::getAPIUserDetails($user);
+			$res['token'] = $accessToken;
+			$res['total_positive_review'] = $user->reviews()->where('rating', '>', 2)->has('reviewBy')->count();
+
+			return $this->SendResponse($res, 'Success', 200);
+
+		} catch (\Exception $e) {
+			return $this->SendResponse(null, $e->getMessage(), 500);
+		}
+	}
+
+
 
     public function signup(Request $request) {
 
@@ -196,7 +217,7 @@ class AuthController extends APIResponseController {
                 return $this->SendResponse(null, 'Access Code Limit is reach', 403);            
             }
         }
-        
+         
         try{
 
             if(!isset($all['signup_type']) && empty($all['signup_type'])){
@@ -210,7 +231,9 @@ class AuthController extends APIResponseController {
                 $all['is_order'] = 1;
             }
             //$all['coins'] = 100000;
-             $all['password'] = Hash::make($request->password);
+            $all['password'] = Hash::make($request->password);
+			$all['is_first_login']= 1;  // ONLY FOR FIRST TIME
+
             $user = User::create($all);
 
             if($request->has('access_code') && $request->access_code !=null){
@@ -224,7 +247,7 @@ class AuthController extends APIResponseController {
             $token = $user->createToken(config('app.name'));
 
             $all['access_token_id'] = $token->token->id;
-            user_logindevice_info::create($all);
+            DeviceTokenService::register($user->id, $all, $token->token->id);
             
             $user['token'] = $token->accessToken;
 
@@ -264,7 +287,7 @@ class AuthController extends APIResponseController {
                 }
             }
 
-            user_notification_settings::create($all);
+            user_notification_settings::firstOrCreate(['user_id' => $user->id]);
 
             $otp = GenerateOTP(6);
             $emailOtp = email_otp_requests::create([
@@ -285,10 +308,8 @@ class AuthController extends APIResponseController {
     public function signupSteptwo(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'phone' => 'required|string|max:10|unique:users,phone,'.Auth::user()->id,
-            'country_code' => 'required|string|max:10',
-            'country_prefix' => 'required|string|max:10',
-            'is_test' => 'nullable|numeric|max:1'
+            'email' => 'required|string',
+          
         ]);
 
         if($validator->fails()) {
@@ -298,7 +319,7 @@ class AuthController extends APIResponseController {
         try{
 
             $all = $request->all();
-            $all['phone'] = $all['phone'];
+            $all['email'] = $all['email'];
 
             //User::find(Auth::user()->id)->update(['phone' => $all['phone'],'country_code' => $all['country_code'], 'country_prefix' => $all['country_prefix']]);
 
@@ -307,18 +328,26 @@ class AuthController extends APIResponseController {
           
 			api_otp_requests::updateOrCreate(
 				['user_id' =>  Auth::user()->id],
-				['otp' => $otp, 'phone' => $request->phone, 'country_code' => $request->country_code, 'country_prefix' => $request->country_prefix]
+				['otp' => $otp, 'phone' => $request->email]
 			);
 
 
             $message = 'Your one time password is '.$otp;
             
-            $all['phone'] = $all['country_prefix'].$all['phone'];
             
             $res = User::getAPIUserDetails(Auth::user());
 
             $res['otp'] = $otp;
-			sendTwillioSMS($all['phone'],$message);
+			$user = Auth::user();
+			//echo $user->email ;echo "<br/>";
+			//echo $user->name; echo "<br/>"; echo $otp;exit; 
+
+			sendMandrillOTP(
+				$user->email,
+				$user->name,
+				$otp
+			); 
+
             /* if(isset($all['is_test']) && !empty($all['is_test'])){
                 //$res['otp'] = null;
                 //try{
@@ -328,7 +357,7 @@ class AuthController extends APIResponseController {
                 //}
             } */
             
-            return $this->SendResponse($res, 'One time password successfully sent on '.$all['phone'], 200);
+            return $this->SendResponse($res, 'One time password successfully sent on '.$user->email, 200);
 
         }catch(\Exception $e){
             return $this->SendResponse(null, $e->getMessage(), 500);
@@ -349,7 +378,7 @@ class AuthController extends APIResponseController {
             $otp = api_otp_requests::where([['user_id', Auth::user()->id], ['otp', $request->otp]])->orderBy('id', 'desc')->first();
             if (!empty($otp)) {
                 
-                User::find(Auth::user()->id)->update(['phone_verified_at' => date('Y-m-d H:i:S'),         'phone' => $otp->phone,
+                User::find(Auth::user()->id)->update(['email_verified_at' => date('Y-m-d H:i:S'),         'phone' => $otp->phone,
 							'country_code' => $otp->country_code,
 							'country_prefix' => $otp->country_prefix]);
                 api_otp_requests::destroy($otp->id);
@@ -357,7 +386,7 @@ class AuthController extends APIResponseController {
 
                 $res = User::getAPIUserDetails(Auth::user());
     
-                return $this->SendResponse($res, 'Phone number successfully verified', 200);
+                return $this->SendResponse($res, 'Email successfully verified', 200);
             } else {
                 return $this->SendResponse(null, 'Please enter valid one time password.', 422);
             }
@@ -387,7 +416,7 @@ class AuthController extends APIResponseController {
             'country_code' => 'nullable|string|max:10',
             'country_prefix' => 'nullable|string|max:10',
             'username' => 'required|string|unique:users,username,'.Auth::user()->id,
-            'name' => 'required|string|max:155',
+            'name' => 'nullable|string|max:155',
             'bio' => 'nullable|string|max:5000',
             'website' => 'nullable|string|max:2000',
             'facebook_id' => 'nullable|string|max:2000',
@@ -518,18 +547,46 @@ class AuthController extends APIResponseController {
             if(!empty($user)){
                 
                 $link = url('trouble_resetpassword/' . base64_encode($user->id));
-               $message = 'Here is your reset password link '.$link.', Please copy and paste the link into an internet browser.';                
+               //$message = 'Here is your reset password link '.$link.', Please copy and paste the link into an internet browser.';                
                 // $message = 'Here is your reset password link '.$link;
 
                 $phone = $user->country_prefix.$user->phone;
+				sendMailjetResetPassword(
+					$user->email,
+					$user->name,
+					$link
+				);
 
-                sendTwillioSMS($phone,$message);
+               // sendTwillioSMS($phone,$message);
 
-                return $this->SendResponse(null, 'Reset password link has been sent on registred phone number.', 200);
+                return $this->SendResponse(null, 'Reset password link has been sent on registred Email.', 200);
 
             }
 
             return $this->SendResponse(null, 'Look like you are not registred with us.', 404);
+        } catch (\Exception $e) {
+            return $this->SendResponse(null, $e->getMessage(), 500);
+        }
+    }
+
+    // The app reports its current FCM token on every launch and whenever Firebase issues a new one.
+    public function updateDeviceToken(Request $request) {
+        try {
+            if (!Auth::check()) {
+                return $this->SendResponse(null, 'Unauthenticated.', 401);
+            }
+
+            $validator = Validator::make($request->all(), [
+                'devices_token' => 'required|string|max:500',
+                'devices_id' => 'required|string|max:255',
+            ]);
+            if ($validator->fails()) {
+                return $this->SendResponse(null, $validator->messages()->first(), 400);
+            }
+
+            DeviceTokenService::register(Auth::id(), $request->only(['devices_token', 'devices_id', 'devices_type', 'devices_name', 'os', 'app_version']));
+
+            return $this->SendResponse((object) [], 'Token updated', 200);
         } catch (\Exception $e) {
             return $this->SendResponse(null, $e->getMessage(), 500);
         }

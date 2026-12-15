@@ -140,7 +140,7 @@ class ManageRegistrationController extends SystemAdminController {
                 }
             }
 
-            user_notification_settings::create($all);
+            user_notification_settings::firstOrCreate(['user_id' => $user->id]);
 
             $res          = User::getAPIUserDetails($user);
             $res['token'] = $user['token'];

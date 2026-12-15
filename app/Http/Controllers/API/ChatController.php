@@ -293,8 +293,9 @@ class ChatController extends APIResponseController {
             }
 
             $post = posts::find($all['post_id']);
+		//	echo "<pre>";print_r($post);exit;
 
-            if(empty($post)){
+            if(empty($post)){ 
                 return $this->SendResponse(null, 'Invalid post id', 400);
             }
 			$videoId = null;
@@ -387,9 +388,29 @@ class ChatController extends APIResponseController {
                     'message' => $message->message ?? '',
                 ]);
                 $_getUser = User::with('notificationSetting')->find($message->receiver_user_id);
+                // lock-screen push: sender's name as title, the message text as body
+                if($_getUser && (int) $_getUser->notificationSetting->is_chat === 1){
+                    $sender = $message->sender;
+                    $pushBody = trim((string) $message->message);
+                    if($pushBody === ''){
+                        $pushBody = !empty($message->video) ? 'Sent a video' : (!empty($message->photo) ? 'Sent a photo' : 'New message');
+                    }
+                    SendFirebaseNotification(
+                        $sender->username ?: ($sender->name ?: 'New message'),
+                        mb_strimwidth($pushBody, 0, 180, '...'),
+                        getUsersFCMTokens($message->receiver_user_id),
+                        [
+                            'user_id'   => Auth::id(),
+                            'sender_id' => $message->sender_user_id,
+                            'post_id'   => $post->id,
+                            'type'      => 'MESSAGE_SEND',
+                        ]
+                    );
+                }
                 if($_getUser && $_getUser->notificationSetting && $_getUser->notificationSetting->is_chat == 1){
                     
-                    SendFirebaseNotification('Message','New message received from '.$message->sender->name,getUsersFCMTokens($message->receiver_user_id),['user_id' => Auth::user()->id, 'sender_id' => $message->sender_user_id, 'post_id' =>$post->id, 'type' => 'MESSAGE_SEND']);            
+                    
+          
             return $this->SendResponse($res, 'Message sent successfully.', 200);                    
                 }
             $res = ['test'=>$_getUser->notificationSetting];

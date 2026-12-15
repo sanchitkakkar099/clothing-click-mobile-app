@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Log;
 use Google\Auth\Credentials\ServiceAccountCredentials;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
 use App\permissions;
 use App\modules;
 use App\images;
@@ -19,75 +20,132 @@ function getStripeObject()
     env('STRIPE_SECRET_KEY')
 );
 }
+/**
+ * Push to every token through FCM HTTP v1. Always a visible notification (title + body) so iOS
+ * shows it while the app is closed; data values are sent as strings for the app's tap handler.
+ * Each send is logged with FCM's error code, and dead tokens (UNREGISTERED / 404) are deleted.
+ * Never throws: a push problem must not break the API call that triggered it.
+ * Returns true when at least one token accepted the message.
+ */
 function SendFirebaseNotification($title, $msg, $tokens, $data = [])
 {
+    $tokens = array_values(array_unique(array_filter((array) $tokens)));
     if (empty($tokens)) {
-        Log::info('FCM: No device tokens found');
+        Log::info('FCM: No device tokens found', ['type' => $data['type'] ?? null]);
         return false;
     }
 
-    $projectId = env('FIREBASE_PROJECT_ID');
-
-    // ✅ Decode JSON from ENV
-    $json = base64_decode(env('FIREBASE_SERVICE_ACCOUNT_BASE64'));
-    $serviceAccount = json_decode($json, true);
-
-    if (!$serviceAccount) {
-        Log::error('FCM: Invalid service account JSON from env');
+    try {
+        $accessToken = getFirebaseAccessToken();
+    } catch (\Throwable $e) {
+        Log::error('FCM: could not get an access token: ' . $e->getMessage());
+        return false;
+    }
+    if (!$accessToken) {
         return false;
     }
 
-    $scopes = ['https://www.googleapis.com/auth/firebase.messaging'];
-
-    $credentials = new ServiceAccountCredentials($scopes, $serviceAccount);
-    $auth = $credentials->fetchAuthToken();
-
-    if (empty($auth['access_token'])) {
-        Log::error('FCM OAuth failed', $auth);
-        return false;
-    }
-
-    $accessToken = $auth['access_token'];
+    $projectId = config('services.firebase.project_id');
+    $data = array_map(function ($v) { return (string) ($v ?? ''); }, (array) $data);
+    $sent = 0;
 
     foreach ($tokens as $token) {
         $payload = [
             'message' => [
                 'token' => $token,
                 'notification' => [
-                    'title' => $title,
-                    'body'  => $msg,
+                    'title' => (string) $title,
+                    'body'  => (string) $msg,
                 ],
-			    'apns' => [
-						'payload' => [
-							'aps' => [
-								'sound' => 'handoff.mp3', // or custom sound file
-							],
-						],
-					],
-
-                'data' => array_map('strval', $data),
+                'data' => (object) $data,
+                'apns' => [
+                    'payload' => [
+                        'aps' => [
+                            'sound' => 'default',
+                        ],
+                    ],
+                ],
+                'android' => [
+                    'priority' => 'high',
+                ],
             ],
         ];
 
-       $response = Http::withToken($accessToken)
-    ->post(
-        "https://fcm.googleapis.com/v1/projects/{$projectId}/messages:send",
-        $payload
-    );
+        try {
+            $response = Http::withToken($accessToken)->timeout(10)
+                ->post("https://fcm.googleapis.com/v1/projects/{$projectId}/messages:send", $payload);
+        } catch (\Throwable $e) {
+            Log::error('FCM Send Failed', ['token' => substr($token, 0, 10) . '...', 'error' => $e->getMessage()]);
+            continue;
+        }
 
-	Log::info('FCM Send Result', [
-		'token' => substr($token, 0, 10) . '...',
-		'status' => $response->status(),
-		'response' => $response->json(),
-	]);
+        $body = $response->json() ?? [];
+        $errorCode = null;
+        foreach ($body['error']['details'] ?? [] as $detail) {
+            if (!empty($detail['errorCode'])) {
+                $errorCode = $detail['errorCode'];
+            }
+        }
+        $errorCode = $errorCode ?? ($body['error']['status'] ?? null);
 
+        if ($response->successful()) {
+            $sent++;
+            Log::info('FCM Send Result', ['token' => substr($token, 0, 10) . '...', 'status' => $response->status(), 'type' => $data['type'] ?? null]);
+            continue;
+        }
+
+        Log::warning('FCM Send Result', [
+            'token' => substr($token, 0, 10) . '...',
+            'status' => $response->status(),
+            'error' => $errorCode,
+            'message' => $body['error']['message'] ?? null,
+            'type' => $data['type'] ?? null,
+        ]);
+
+        // the phone no longer has this token (app deleted, reinstalled, token rotated)
+        $badToken = $response->status() == 404 || $errorCode === 'UNREGISTERED'
+            || ($errorCode === 'INVALID_ARGUMENT' && stripos($body['error']['message'] ?? '', 'registration token') !== false);
+        if ($badToken) {
+            $removed = user_logindevice_info::where('devices_token', $token)->update(['devices_token' => null]);
+            Log::info('FCM: removed dead token', ['token' => substr($token, 0, 10) . '...', 'rows' => $removed]);
+        }
+        if ($response->status() == 401) {
+            Cache::forget('fcm_access_token'); // fetch a fresh one next time
+        }
     }
 
-    return true;
+    return $sent > 0;
 }
 
+/** OAuth token for FCM from the service account, cached for 50 minutes (they last 60) */
+function getFirebaseAccessToken()
+{
+    return Cache::remember('fcm_access_token', 50 * 60, function () {
+        $serviceAccount = null;
+        $base64 = config('services.firebase.service_account_base64');
+        if ($base64) {
+            $serviceAccount = json_decode(base64_decode($base64), true);
+        }
+        if (!$serviceAccount) {
+            $file = config('services.firebase.service_account_file');
+            if ($file && is_file($file)) {
+                $serviceAccount = json_decode(file_get_contents($file), true);
+            }
+        }
+        if (!$serviceAccount) {
+            Log::error('FCM: no valid service account (FIREBASE_SERVICE_ACCOUNT_BASE64 or firebase-service-account.json)');
+            return null;
+        }
 
-
+        $credentials = new ServiceAccountCredentials(['https://www.googleapis.com/auth/firebase.messaging'], $serviceAccount);
+        $auth = $credentials->fetchAuthToken();
+        if (empty($auth['access_token'])) {
+            Log::error('FCM OAuth failed', $auth);
+            return null;
+        }
+        return $auth['access_token'];
+    });
+}
 
 function getUsersFCMTokens($userId)
 {
@@ -97,6 +155,7 @@ function getUsersFCMTokens($userId)
 
     return user_logindevice_info::where('appuser_id', $userId)
         ->whereNotNull('devices_token')
+        ->where('devices_token', '!=', '')
         ->pluck('devices_token')
         ->unique()
         ->values()

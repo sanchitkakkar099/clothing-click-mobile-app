@@ -58,4 +58,12 @@ return [
 		'webhook_secret' => env('SHOPIFY_WEBHOOK_SECRET'),
 	],
 
+    // push notifications (FCM HTTP v1). Read through config(): env() is empty once config is cached.
+    'firebase' => [
+        'project_id' => env('FIREBASE_PROJECT_ID', 'cloth-app-313704'),
+        'service_account_base64' => env('FIREBASE_SERVICE_ACCOUNT_BASE64'),
+        // used when the base64 value above is missing or invalid
+        'service_account_file' => env('FIREBASE_SERVICE_ACCOUNT_FILE', base_path('firebase-service-account.json')),
+    ],
+
 ];

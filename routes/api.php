@@ -42,6 +42,7 @@ Route::group(['middleware' => $middlewares, 'namespace' => 'API', 'prefix' => 'v
     Route::post('signup/step2', 'AuthController@signupSteptwo');
     Route::post('signup/verify_user_phone', 'AuthController@verify_user_phone');
     Route::post('logout', 'AuthController@logout');
+    Route::post('device_token/update', 'AuthController@updateDeviceToken');
     Route::post('change_password', 'AuthController@change_password');
     Route::post('check_username', 'AuthController@CheckUsername');
     Route::get('user/details', 'AuthController@userDetail');
