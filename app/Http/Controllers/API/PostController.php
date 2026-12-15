@@ -25,7 +25,11 @@ use App\user_post_promotion_logs;
 use App\category;
 use App\size;
 use App\color;
+use App\ProductVariant;
+use App\Services\PostSaleService;
 use DB;
+use Illuminate\Support\Facades\Log;
+
 
 class PostController extends APIResponseController {
 
@@ -111,7 +115,8 @@ class PostController extends APIResponseController {
                 'videos' => !empty($videos) ? implode(',',$videos) : null,
                 'product_url' => (isset($all['product_url']))?$all['product_url']:null,
             ]);
-
+			
+			$this->notifySavedSearchUsers($post);
             if(isset($all['categories']) && !empty($all['categories'])){
                 $data = [];
                 foreach(explode(',',$all['categories']) as $key => $value){
@@ -151,49 +156,23 @@ class PostController extends APIResponseController {
                 post_colors::insert($data);
             }
 
-			/*if(isset($all['locations']) && !empty($all['locations'])){
-                $data = [];
-                $locationIds = [];
-                foreach(explode(',',$all['locations']) as $key => $value){
-                    // array_push($data,[
-                    //     'post_id' => $post->id,
-                    //     'location_id' => $value,
-                    //     'created_at' => date('Y-m-d H:i:s'),
-                    //     'updated_at' => date('Y-m-d H:i:s')
-                    // ]);
-                    $data = [
-                        'post_id' => $post->id,
-                        'location_id' => $value,
-                        'created_at' => date('Y-m-d H:i:s'),
-                        'updated_at' => date('Y-m-d H:i:s')
-                    ];
-					$last_location = post_locations::create($data);             
-             //   array_push($locationIds, $last_location->id);
-                }
 
+			if (!empty($all['latitude']) && !empty($all['longitude'])) {
+				$locationArr = [
+					'appuser_id' => Auth::user()->id,
+					'address' => $all['address'] ?? null,
+					'city' => $all['city'] ?? null,
+					'area' => $all['area'] ?? null,
+					'postal_code' => $all['postal_code'] ?? null,
+					'latitude' => $all['latitude'] ?? null,
+					'longitude' => $all['longitude'] ?? null
+				];
+				//echo "<pre>";print_r($locationArr);exit;
+				$last_location = location::create($locationArr);
+				$last_location->save(); 
 
-//                dd($last_location);
-                $post->locations = $all['locations'];
-                $post->save();                
-            }*/
-			//echo "I am here";exit;*/
-           
-            if(isset($all['latitude']) && $all['longitude'] !==''){
-				//echo "Inside location code";exit;
-				//echo "<pre>";print_r($all['locations']);
-				//echo "<pre>";print_r($d);exit;
-                    $locationArr = [
-                        'appuser_id' => Auth::user()->id,
-                        'address' => $all['address'] ?? null,
-                        'city' => $all['city'] ?? null,
-                        'area' => $all['area'] ?? null,
-                        'postal_code' => $all['postal_code'] ?? null,
-                        'latitude' => $all['latitude'] ?? null,
-                        'longitude' => $all['longitude'] ?? null
-                    ];
-					//echo "<pre>";print_r($locationArr);exit;
-                    $last_location = location::create($locationArr);
-                    $last_location->save();                    
+		//	echo $last_location->id;exit;
+				
                 $data = [
                         'post_id' => $post->id,
                         'location_id' => $last_location->id,
@@ -206,78 +185,15 @@ class PostController extends APIResponseController {
                 $post->locations = $last_location->id;
                 $post->save();
             }
+						
 
             $getTotalPostCount = posts::where('user_id',Auth::user()->id)->count();
-            /*
-            if($getTotalPostCount == 3){
-                $checkTransaction = user_coin_transactions::where([['type','EARN_COIN_AFTER_POST_THEREE_ITEMS'],['user_id',Auth::user()->id]])->count();
-                if($checkTransaction == 0){
-
-                    user_coin_transactions::create([
-                        'type' => 'EARN_COIN_AFTER_POST_THEREE_ITEMS',
-                        'user_id' => Auth::user()->id,
-                        'is_credit' => 1,
-                        'amount' => config('constants.COIN_POST_THREE_ITEMS'),
-                        'opening_balance' => Auth::user()->coins,
-                        'closing_balance' => Auth::user()->coins + config('constants.COIN_POST_THREE_ITEMS'),
-                        'resource_id' => null,
-                        'description' => 'Earn coin after post three items'
-                    ]);
-					
-					user_notifications::create([
-						'type' => 'EARN_CLICK_COIN',
-						'user_id' => Auth::user()->id,
-						'resource_id' => config('constants.COIN_POST_THREE_ITEMS'),
-						'title' => 'Click Coins Earned',
-						'message' => 'Post three items',
-					]);
-
-                    User::find(Auth::user()->id)->update(['coins' => Auth::user()->coins + config('constants.COIN_POST_THREE_ITEMS')]);
-                    $_getUser = User::with('notificationSetting')->find(Auth::user()->id);
-                    if($_getUser && $_getUser->notificationSetting && $_getUser->notificationSetting->is_coin == 1){
-                        SendFirebaseNotification('Click Coin','Congratulations, you have earned '.config('constants.COIN_POST_THREE_ITEMS').' Click Coins.',getUsersFCMTokens(Auth::user()->id),['type' => 'EARN_CLICK_COIN','u_id' =>Auth::user()->id]);
-                    }
-                }
-            }
-
-            if($getTotalPostCount == 15){
-                $checkTransaction = user_coin_transactions::where([['type','EARN_COIN_AFTER_POST_FIFTEEN_ITEMS'],['user_id',Auth::user()->id]])->count();
-                if($checkTransaction == 0){
-
-                    user_coin_transactions::create([
-                        'type' => 'EARN_COIN_AFTER_POST_FIFTEEN_ITEMS',
-                        'user_id' => Auth::user()->id,
-                        'is_credit' => 1,
-                        'amount' => config('constants.COIN_POST_FIFTEEN_ITEMS'),
-                        'opening_balance' => Auth::user()->coins,
-                        'closing_balance' => Auth::user()->coins + config('constants.COIN_POST_FIFTEEN_ITEMS'),
-                        'resource_id' => null,
-                        'description' => 'Earn coin after post fifteen items'
-                    ]);
-					
-					user_notifications::create([
-						'type' => 'EARN_CLICK_COIN',
-						'user_id' => Auth::user()->id,
-						'resource_id' => config('constants.COIN_POST_FIFTEEN_ITEMS'),
-						'title' => 'Click Coins Earned',
-						'message' => 'Post fifteen items',
-					]);
-
-                    User::find(Auth::user()->id)->update(['coins' => Auth::user()->coins + config('constants.COIN_POST_FIFTEEN_ITEMS')]);
-                    $_getUser = User::with('notificationSetting')->find(Auth::user()->id);
-                    if($_getUser && $_getUser->notificationSetting && $_getUser->notificationSetting->is_coin == 1){
-                        SendFirebaseNotification('Click Coin','Congratulations, you have earned '.config('constants.COIN_POST_FIFTEEN_ITEMS').' Click Coins.',getUsersFCMTokens(Auth::user()->id),['type' => 'EARN_CLICK_COIN','u_id' =>Auth::user()->id]);
-                    }
-
-                }
-            }
-            */
+       
 
             // first get all nearst users of particular post
             $p_location = $post->locations()->where([['is_active',1],['is_delete',0]])->orderby('id','desc')->first();
 
             $postlocation = location::where('id',$p_location->location_id)->select('id','address','city','area','postal_code','latitude','longitude')->first();
-
             $blockedUsers = Auth::user()->listUserBlocked()->pluck('user_id')->toArray();
             $blockedByUsers = Auth::user()->getBlockedUsers()->pluck('blocked_user_id')->toArray();
             $blockUserList = array_merge($blockedUsers,$blockedByUsers);
@@ -287,134 +203,29 @@ class PostController extends APIResponseController {
                 ->where([['location.is_active',1],['location.is_delete',0],['location.is_default',1]])->whereNotIn('users.id', $blockUserList)
                 ->groupby('users.id')->having('distance','<=',50)->pluck('id')->toArray();
                     
-            //Saved search notification
-            // $savedSearches = user_saved_searches::where([['is_active',1],['is_delete',0],['user_id','!=',Auth::user()->id],['gender_id',$post->gender_id]])->whereIn('user_id',$postNearstUsers)->orwhere('condition_id',$post->condition_id)->orwhere('brand_id',$post->brand_id)
-            //                 ->where(function($q) use($post) {
-            //                     if(!empty($post->categories)){
-            //                         $categories = explode(',',$post->categories);
-            //                         $categories = implode('|',$categories);
-            //                         $q->whereRaw('CONCAT(",", categories, ",") REGEXP ",('.$categories.'),"');
-            //                     }
-            //                     if(!empty($post->colors)){
-            //                         $colors = explode(',',$post->colors);
-            //                         $colors = implode('|',$colors);
-            //                         $q->whereRaw('CONCAT(",", colors, ",") REGEXP ",('.$colors.'),"');
-            //                     }
-            //                     if(!empty($post->sizes)){
-            //                         $sizes = explode(',',$post->sizes);
-            //                         $sizes = implode('|',$sizes);
-            //                         $q->whereRaw('CONCAT(",", sizes, ",") REGEXP ",('.$sizes.'),"');
-            //                     }                                
-            //                     // if($post->price_type == 1){
-            //                     //     $q->where('price_from','<=',$post->price)
-            //                     //     ->where('price_to','>=',$post->price);
-            //                     // }
-            //                 })
-            //                 ->groupby('user_id')
-            //                 ->get();
+     
             
             $postNearstUsers = implode(",",$postNearstUsers);
             $sizes = explode(',',$post->sizes);
             $sizes = implode('|',$sizes);      
             $conditionId = $post->condition_id;
+
             $brandId = $post->brand_id;
             $categories = explode(',', $post->categories);
             // $categories = implode('|', $categories);
             $finalArray = category::whereDoesntHave('childCategories')->wherein('id',$categories)->where([['is_active',1],['is_delete',0]])->pluck('id')->toArray();            
             $categories = implode('|', $finalArray);            
             $colors = explode(',', $post->colors);
-            $colors = implode('|', $colors);
+            $colors = implode('|', $colors); 
             $userid = Auth::user()->id;
             $priceFrom = $post->price;
             $priceTo = $post->price;
             $roleId = $post->user->role_id;
-            
-           /*  $searchResult   = 'select * from `user_saved_searches` where (`is_active` = 1 and `is_delete` = 0 and `gender_id` = ' . $post->gender_id . ') and  user_id IN(' . $postNearstUsers . ') and ((`sizes` is not null and (CONCAT(",", sizes, ",") REGEXP ",(' . $sizes . '),") or `sizes` is null) and ((`categories` is not null and (CONCAT(",", categories, ",") REGEXP ",(' . $categories . '),") or `categories` is null)) and ((`brand_id` is not null and (`brand_id` = ' . $brandId . ') or `brand_id` is null)) and ((`colors` is not null and (CONCAT(",", colors, ",") REGEXP ",(' . $colors . '),") or `colors` is null)) and ((`condition_id` is not null and (`condition_id` = ' . $conditionId . ') or `condition_id` is null)) and ((`seller` is not null and (`seller` = ' . $roleId . ') or `seller` is null)) )';
-            \Log::debug('query echo started ');
-            \Log::debug($searchResult);
-            \Log::debug('query echo end ');
-            // $searchResult = 'select * from `user_saved_searches` where (`is_active` = 1 and `is_delete` = 0 and `gender_id` = '.$post->gender_id.') and  user_id IN('.$postNearstUsers.') and ((`sizes` is not null and (CONCAT(",", sizes, ",") REGEXP ",('.$sizes.'),") or `sizes` is null) and ((`categories` is not null and (CONCAT(",", categories, ",") REGEXP ",('.$categories.'),") or `categories` is null)) and ((`brand_id` is not null and (`brand_id` = '.$brandId.') or `brand_id` is null)) and ((`colors` is not null and (CONCAT(",", colors, ",") REGEXP ",('.$colors.'),") or `colors` is null)) and ((`condition_id` is not null and (`condition_id` = '.$conditionId.') or `condition_id` is null)) )';         
-                $savedSearches = \DB::select(\DB::raw($searchResult));
-                $savedSearches = collect($savedSearches);
-            if($savedSearches->count() > 0){
-                foreach($savedSearches as $search){
-                    // check for price type condition
-                    // and ((`price_type` is not null and  (`price_type`=1 and `price_from` <= '.$priceFrom.' and `price_to` >= '.$priceTo.' or `price_type` = 2 or `price_type` = 3) or `price_type` is null))
-                    
-                    $allowedToNotifiy =false;
-                    if($search->price_type == null){
-                        $allowedToNotifiy =true;
-                    }elseif($search->price_type ==1 && $search->price_from <= $priceFrom && $search->price_to >= $priceTo){
-                        $allowedToNotifiy =true;
-                    }elseif($search->price_type !=1 && $search->price_type == $post->price_type){
-                        $allowedToNotifiy =true;
-                    }
-//                    \Log::debug('allowed to notify');
-  //                  \Log::debug($allowedToNotifiy);
-    //                \Log::debug($search->price_type);
-      //              \Log::debug($post->price_type);
-        //            \Log::debug('end allowe to notify');                    
-                    if($allowedToNotifiy == false){
-                        continue;
-                    }
-                    \Log::debug('if not allowed continue than why goieng');                    
-                    // if user has not distance than default consider as 50, and find the distance from particular post to users distance, if user contain within distance than notify user for that post
-                    $makeDistance = 50;
-                    if ($search->distance != 0) {
-                        $makeDistance = $search->distance;
-                    }
-                    \Log::debug('get distance for search');
-                    \Log::debug($makeDistance);                    
-                    \Log::debug('get distance for end');                    
-                    $getSaveSearchLocation = \DB::table('users')->select('users.*', DB::raw("6371 * acos(cos(radians(" . $postlocation->latitude . ")) * cos(radians(location.latitude)) * cos(radians(location.longitude) - radians(" . $postlocation->longitude . ")) + sin(radians(" . $postlocation->latitude . ")) * sin(radians(location.latitude))) AS distance"))
-                        ->join('location', 'users.id', '=', 'location.appuser_id')
-                        ->where([['location.is_active', 1], ['location.is_delete', 0], ['location.is_default', 1], ['users.id', $search->user_id]])
-                        ->having('distance', '<=', $makeDistance)->first();
-                    if (!$getSaveSearchLocation) {
-                        continue;
-                    }
-                        
-                        
-                            \Log::debug('before send '.$search->id.' - '.$search->user_id);                        
-                            if($search->user_id != Auth::user()->id){
-                            \Log::debug('sending to ntofi search '.$search->id.' - '.$search->user_id);                         
-                                $new_search = user_saved_searches::find($search->id);
-                                $new_search->matched_product_count +=1;
-                                $new_search->save();
-                                
-                    \Log::debug('start module');
-                    \Log::debug($new_search->matched_product_count % $new_search->notification_item_counter);
-                    \Log::debug('end moulde');                                        
-                                $notification_counter = false;
-                                if($new_search->notification_item_counter > 1 && $new_search->matched_product_count !=null && $new_search->matched_product_count % $new_search->notification_item_counter == 0) {
-                                    $notification_counter = true;
-                                }
-                                // $search->notification_item_counter == 1 || $search->notification_item_counter <= $new_search->matched_product_count
-                            \Log::debug('sending counttt '.$new_search);
-                                if($search->notification_item_counter == 1 || $notification_counter == true){
-                            \Log::debug('goint for notifii');                                    
-                                    user_notifications::create([
-                                        'type' => 'SAVED_SEARCH_ALERT',
-                                        'user_id' => $search->user_id,
-                                        'resource_id' => $post->id,
-                                        'resource_id_two' => $search->id,
-                                        'title' => 'Saved Search'
-                                    ]);
-                                    $_getUser = User::with('notificationSetting')->find($search->user_id);
-                                    if($_getUser && $_getUser->notificationSetting && $_getUser->notificationSetting->is_save_search == 1)
-                                    {                                         
-                                            SendFirebaseNotification('Save Search','New post added in your saved search.',getUsersFCMTokens($search->user_id),['post_id' => $post->id, 'save_search_id' => $search->id, 'type' => 'SAVED_SEARCH_ALERT','u_id' =>$search->user_id]);                     
-                                    }                                      
-                                }
-                            }
 
-                    // }                    
-
-                }
-            } */
             $this->SearchResultUpdate($post);
             //dd($post);
-            $res = posts::getAPIPostDetails($post->id);
+            $res = [];;
+			$res = posts::getAPIPostDetails($post->id);
 
             return $this->SendResponse($res, 'Post created successfully', 200);
 
@@ -427,7 +238,17 @@ class PostController extends APIResponseController {
     {
         $all = $request->all();
         $group_id = Auth::user()->role_id;
-        
+     
+ Log::info('Update API Request', [
+        'url'        => $request->fullUrl(),
+        'method'     => $request->method(),
+        'headers'    => $request->headers->all(),
+        'input'      => $request->except(['image', 'video']), // All form fields except files
+        'all'        => $request->all(),
+        'raw_body'   => $request->getContent(),
+        'files'      => [],
+    ]);
+   
         if($group_id == 3){
             $validator = Validator::make($all, [
                 'post_id' => 'required|numeric',
@@ -484,13 +305,80 @@ class PostController extends APIResponseController {
             if(empty($post)){
                 return $this->SendResponse(null, 'Invalid post id', 400);
             }
-			$images =[];
+			
+			// Existing image filenames from DB
+			$dbImages = array_filter(explode(',', $post->images));
+
+			// Files uploaded in this request
+			$uploadedFiles = $request->file('image') ?? [];
+
+			// Metadata sent from app
+			$existingImages = $request->existing_images ?? [];
+			$newImages = $request->images ?? [];
+
+			$ordered = [];
+
+			/**
+			 * Existing images
+			 */
+			foreach ($existingImages as $existing) {
+				$ordered[] = [
+					'order' => (int)$existing['order'],
+					'type'  => 'existing',
+					'value' => $dbImages[array_search($existing['id'], $dbImages)] ?? $existing['id'],
+				];
+			}
+
+			/**
+			 * New uploaded images
+			 */
+			$fileIndex = 0;
+
+			foreach ($newImages as $image) {
+
+				if (!isset($uploadedFiles[$fileIndex])) {
+					continue;
+				}
+
+				$ordered[] = [
+					'order' => (int)$image['order'],
+					'type'  => 'new',
+					'value' => $uploadedFiles[$fileIndex],
+				];
+
+				$fileIndex++;
+			}
+
+			/**
+			 * Sort by order
+			 */
+			usort($ordered, function ($a, $b) {
+				return $a['order'] <=> $b['order'];
+			});
+
+			/**
+			 * Final images
+			 */
+			$images = [];
+
+			foreach ($ordered as $item) {
+
+				if ($item['type'] == 'existing') {
+					$images[] = $item['value'];
+				} else {
+					$images[] = UploadImage($item['value'], 'post_images', 'posts');
+				}
+			}
+			  Log::info("Final Images", $images);
+
+			
+			/* $images =[];
             $images = explode(',',$post->images);
             if(isset($all['image']) && !empty($all['image'])){
                 foreach($all['image'] as $key => $value){
                     array_push($images,UploadImage($value,'post_images','posts'));
                 }
-            }
+            } */
 
             $videos = explode(',',$post->videos);
             if(isset($all['video']) && !empty($all['video'])){
@@ -655,9 +543,16 @@ class PostController extends APIResponseController {
 
             // if price is update and new price is lower than previous than we will send notification            
             $newPost = posts::find($all['post_id']);
-            if($newPost->price_type == 1 && $all['price'] < $post->price){
-                $getWhishlistedUsers = user_favourite_posts::where([['is_active',1],['is_delete',0],['user_id','!=',Auth::user()->id],['post_id',$all['post_id']]])->groupby('user_id')->get();
-                foreach($getWhishlistedUsers as $watchlist){
+            if($newPost->price_type == 1 && $all['price'] < $post->price){ 
+               $getWhishlistedUsers = user_favourite_posts::where([
+							['is_active', 1],
+							['is_delete', 0],
+							['post_id', $all['post_id']]
+						])
+						->where('user_id', '!=', $post->user_id)   // ✅ exclude post owner
+						->groupBy('user_id')
+						->get();
+                foreach($getWhishlistedUsers as $watchlist){  
                     user_notifications::create([
                         'type' => 'WATCHLIST_PRICE_DROP',
                         'user_id' => $watchlist->user_id,
@@ -714,11 +609,27 @@ class PostController extends APIResponseController {
            // dd($p_location);
 
             $postlocation = location::where('id',$p_location->location_id)->select('id','address','city','area','postal_code','latitude','longitude')->first();
-            $postNearstUsers = \DB::table('users')->select('users.*', DB::raw("6371 * acos(cos(radians(" . $postlocation->latitude . ")) * cos(radians(location.latitude)) * cos(radians(location.longitude) - radians(" . $postlocation->longitude . ")) + sin(radians(" .$postlocation->latitude. ")) * sin(radians(location.latitude))) AS distance"))
-                ->join('location','users.id','=','location.appuser_id')
-                ->where([['location.is_active',1],['location.is_delete',0],['location.is_default',1]])
-                ->groupby('users.id')->having('distance','<=',100)->pluck('id')->toArray();
-//                dd($postNearstUsers);
+           $postNearstUsers = \DB::table('users')
+				->select(
+					'users.id',
+					DB::raw("6371 * acos(
+						cos(radians(" . $postlocation->latitude . ")) 
+						* cos(radians(location.latitude)) 
+						* cos(radians(location.longitude) - radians(" . $postlocation->longitude . ")) 
+						+ sin(radians(" . $postlocation->latitude . ")) 
+						* sin(radians(location.latitude))
+					) AS distance")
+				)
+				->join('location', 'users.id', '=', 'location.appuser_id')
+				->where([
+					['location.is_active', 1],
+					['location.is_delete', 0],
+					['location.is_default', 1],
+				])
+				->groupBy('users.id')
+				->having('distance', '<=', 50)
+				->pluck('users.id')
+				->toArray();
             $postNearstUsers = implode(",",$postNearstUsers);
             $sizes = explode(',',$post->sizes);
             $sizes = implode('|',$sizes);      
@@ -734,7 +645,45 @@ class PostController extends APIResponseController {
             $priceTo = ($post->price_to !=null)?$post->price_to:0;
             $roleId = $post->user->role_id;
             
-            $searchResult   = 'select * from `user_saved_searches` where (`is_active` = 1 and `is_delete` = 0 and `gender_id` = ' . $post->gender_id . ') and  user_id IN(' . $postNearstUsers . ') and ((`sizes` is not null and (CONCAT(",", sizes, ",") REGEXP ",(' . $sizes . '),") or `sizes` is null) and ((`categories` is not null and (CONCAT(",", categories, ",") REGEXP ",(' . $categories . '),") or `categories` is null)) and ((`brand_id` is not null and (`brand_id` = ' . $brandId . ') or `brand_id` is null)) and ((`colors` is not null and (CONCAT(",", colors, ",") REGEXP ",(' . $colors . '),") or `colors` is null)) and ((`condition_id` is not null and (`condition_id` = ' . $conditionId . ') or `condition_id` is null)) and ((`seller` is not null and (`seller` = ' . $roleId . ') or `seller` is null)) and ((`price_type` is not null and  (`price_type`=1 and `price_from` <= '.$priceFrom.' and `price_to` >= '.$priceTo.' or `price_type` = 2 or `price_type` = 3) or `price_type` is null)) )';
+            $searchResult = 'SELECT * FROM user_saved_searches 
+			WHERE 
+				is_active = 1 
+				AND is_delete = 0 
+				AND gender_id = ' . $post->gender_id . ' 
+				AND user_id IN(' . $postNearstUsers . ') 
+				AND (
+					(sizes IS NOT NULL AND CONCAT(",", sizes, ",") REGEXP ",(' . $sizes . '),") 
+					OR sizes IS NULL
+				)
+				AND (
+					(categories IS NOT NULL AND CONCAT(",", categories, ",") REGEXP ",(' . $categories . '),") 
+					OR categories IS NULL
+				)
+				AND (
+					(brand_id IS NOT NULL AND brand_id = ' . $brandId . ') 
+					OR brand_id IS NULL
+				)
+				AND (
+					(colors IS NOT NULL AND CONCAT(",", colors, ",") REGEXP ",(' . $colors . '),") 
+					OR colors IS NULL
+				)
+				AND (
+					(condition_id IS NOT NULL AND condition_id = ' . $conditionId . ') 
+					OR condition_id IS NULL
+				)
+				AND (
+					(seller IS NOT NULL AND seller = ' . $roleId . ') 
+					OR seller IS NULL
+				)
+				AND (
+					(
+						price_type = 1 
+						AND price_from <= ' . $priceFrom . ' 
+						AND price_to >= ' . $priceTo . '
+					)
+					OR price_type IN (2,3)
+					OR price_type IS NULL
+				)';
           //  echo $searchResult;exit;
         $savedSearches = \DB::select(\DB::raw($searchResult));
         $savedSearches = collect($savedSearches);
@@ -767,7 +716,7 @@ class PostController extends APIResponseController {
                         ]);
                         $_getUser = User::with('notificationSetting')->find($search->user_id);
                         if($_getUser && $_getUser->notificationSetting && $_getUser->notificationSetting->is_save_search == 1){                                         
-                            SendFirebaseNotification('Save Search','New post added in your saved search.',getUsersFCMTokens($search->user_id),['post_id' => $post->id, 'save_search_id' => $search->id, 'type' => 'SAVED_SEARCH_ALERT','u_id' =>$search->user_id]);                     
+                            SendFirebaseNotification('Save Search','New post added in your saved search.',getUsersFCMTokens($search->user_id),['post_id' => $post->id, 'save_search_id' => $search->id, 'type' => 'SAVED_SEARCH_ALERT','u_id' => $search->id]);                     
                         }                            
                     }
                 }
@@ -850,41 +799,8 @@ class PostController extends APIResponseController {
                 return $this->SendResponse(null, 'Invalid post id', 400);
             }
 
-            posts::find($check->id)->update(['is_sold' => 1, 'sold_at' => date('Y-m-d H:i:s')]);
-
-            $getSoldItems = posts::where([['user_id',Auth::user()->id],['is_sold',1]])->count();
-
-            if($getSoldItems == 3){
-                $checkTransaction = user_coin_transactions::where([['type','EARN_COIN_AFTER_SELL_THREE_ITEMS'],['user_id',Auth::user()->id]])->count();
-                if($checkTransaction == 0){
-
-                    user_coin_transactions::create([
-                        'type' => 'EARN_COIN_AFTER_SELL_THREE_ITEMS',
-                        'user_id' => Auth::user()->id,
-                        'is_credit' => 1,
-                        'amount' => config('constants.COIN_SELL_THREE_ITEMS'),
-                        'opening_balance' => Auth::user()->coins,
-                        'closing_balance' => Auth::user()->coins + config('constants.COIN_SELL_THREE_ITEMS'),
-                        'resource_id' => null,
-                        'description' => 'Earn coin after sell three items'
-                    ]);
-					
-					user_notifications::create([
-						'type' => 'EARN_CLICK_COIN',
-						'user_id' => Auth::user()->id,
-						'resource_id' => config('constants.COIN_SELL_THREE_ITEMS'),
-						'title' => 'Click Coins Earned',
-						'message' => 'Sell three items',
-					]);
-
-                    User::find(Auth::user()->id)->update(['coins' => Auth::user()->coins + config('constants.COIN_SELL_THREE_ITEMS')]);
-                    $_getUser = User::with('notificationSetting')->find(Auth::user()->id);
-                    if($_getUser && $_getUser->notificationSetting && $_getUser->notificationSetting->is_coin == 1){
-                        SendFirebaseNotification('Click Coin','Congratulations, you have earned '.config('constants.COIN_SELL_THREE_ITEMS').' Click Coins.',getUsersFCMTokens(Auth::user()->id),['type' => 'EARN_CLICK_COIN','u_id' =>Auth::user()->id]);
-                    }
-
-                }
-            }
+            // same code as a store purchase: is_sold, sold_at and the "sold three items" coins
+            PostSaleService::markSold($check);
 
             return $this->SendResponse(null, 'Item sold successfully.', 200);
         }catch(\Exception $e){
@@ -1066,7 +982,7 @@ class PostController extends APIResponseController {
         }catch(\Exception $e){
             return $this->SendResponse(null, $e->getMessage(), 500);
         }
-    }
+    } 
 
     // public function soldPostToUser(Request $request)
     // {
@@ -1125,36 +1041,48 @@ class PostController extends APIResponseController {
     //     }
     // }
     
-    public function SearchResultUpdate(posts $post){
-        // dd($post);
-        $post = posts::with('sizes','gender','brand','condition')->find($post->id);
-        // dd($post->categories);
-        $get_categories = explode(',',$post->categories);
+    public function SearchResultUpdate(posts $post)
+	{
+		$post = posts::with('sizes','gender','brand','condition')->find($post->id);
 
-        $finalArray = category::whereDoesntHave('childCategories')->whereIn('id',$get_categories)->where([['is_active',1],['is_delete',0]])->pluck('name','id')->first();
-            // dd($post->sizes);
-            // dd($finalArray);
-        $sizeId = explode(',',$post->sizes);            
-        $colorId = explode(',',$post->colors);                    
-        // $sizeId = $post->sizes()->toArray();
-        // dd($sizeId);
-        $sizeName = size::whereIn('id',$sizeId)->pluck('name')->toArray();
-        $colorName = color::whereIn('id',$colorId)->pluck('name')->toArray();
+		if (!$post) {
+			return null;
+		}
 
-        $condition_name = $post->condition->name;
+		$get_categories = !empty($post->categories)
+			? explode(',', $post->categories)
+			: [];
 
-        $post->search_gender = $post->gender->name;
-        $post->search_brand = ($post->brand)?$post->brand->name:null;
-        $post->search_category = $finalArray;
-        $post->search_size = implode(",", $sizeName);
-        $post->search_condition = $condition_name;        
-        $post->search_color = implode(",", $colorName);
+		$finalArray = category::whereDoesntHave('childCategories')
+			->whereIn('id', $get_categories)
+			->where([['is_active',1],['is_delete',0]])
+			->pluck('name','id')
+			->first();
 
-        // search_size  
-        $post->save();
-        return $post;
-        // return 
-    }
+		$sizeId = !empty($post->sizes) ? explode(',', $post->sizes) : [];
+		$colorId = !empty($post->colors) ? explode(',', $post->colors) : [];
+
+		$sizeName = !empty($sizeId)
+			? size::whereIn('id', $sizeId)->pluck('name')->toArray()
+			: [];
+
+		$colorName = !empty($colorId)
+			? color::whereIn('id', $colorId)->pluck('name')->toArray()
+			: [];
+
+		// ✅ SAFE RELATION ACCESS
+		$post->search_gender    = optional($post->gender)->name ?? '';
+		$post->search_brand     = optional($post->brand)->name ?? '';
+		$post->search_category  = $finalArray ?? '';
+		$post->search_size      = implode(",", $sizeName);
+		$post->search_condition = optional($post->condition)->name ?? '';
+		$post->search_color     = implode(",", $colorName);
+
+		$post->save();
+
+		return $post;
+	}
+
     public function calculateOrderAmount(array $items): int {
 		// Calculate the order total on the server to prevent
 		// people from directly manipulating the amount on the client
@@ -1167,7 +1095,15 @@ class PostController extends APIResponseController {
    
 	public function createPaymentIntent(Request $request){
 		$all = $request->all();
-		$post = posts::where([['id',$all['post_id']]])->first();
+		$post = posts::where([['id',$all['post_id'] ?? 0]])->first();
+		$variant = ProductVariant::where('shopify_variant_id',$all['variant_id'] ?? 0)->first();
+
+		// no payment for an item that has sold (or a size with no stock left)
+		$unavailable = PostSaleService::unavailableReason($post, $all['variant_id'] ?? null);
+		if ($unavailable !== null || !$variant) {
+			return $this->SendResponse(null, $unavailable ?? 'This size is no longer available.', 409);
+		}
+		
 		//$user_id = Auth::user()->id;
 		$user_id = 2;
 		$location = location::where([['appuser_id',$user_id]])->orderBy('id','desc')->first();
@@ -1182,7 +1118,7 @@ class PostController extends APIResponseController {
 
         $stripe =getStripeObject(); 
 
-		header('Content-Type: application/json');
+		header('Content-Type: application/json'); 
 
 		try {
 			// retrieve JSON from POST body
@@ -1195,7 +1131,7 @@ class PostController extends APIResponseController {
 			
 			// Create a PaymentIntent with amount and currency
 			$paymentIntent = $stripe->paymentIntents->create([
-				'amount' => $post->price * 100,
+				'amount' => $variant->price * 100,
 				'currency' => 'cad',
 				// In the latest version of the API, specifying the `automatic_payment_methods` parameter is optional because Stripe enables its functionality by default.
 				'automatic_payment_methods' => [
@@ -1218,7 +1154,7 @@ class PostController extends APIResponseController {
 				],				
 			]);
 
-			$paymentIntent->sk = env('STRIPE_SECRET_KEY');
+			$paymentIntent->pk = config('services.stripe.publishable');
 			return json_encode($paymentIntent);
 		} catch(Stripe_CardError $e) {
 			  $error1 = $e->getMessage();
@@ -1283,5 +1219,94 @@ class PostController extends APIResponseController {
 			  $error6 = $e->getMessage();
 			}
     }
+	public function notifySavedSearchUsers($post)
+	{
+			$query = DB::table('user_saved_searches')
+			->where('is_active', 1)->where('is_delete',0);
+			if (!empty($post->categories)) {
+
+				$categories = array_map('trim', explode(',', $post->categories));
+
+				$query->where(function ($q) use ($categories) {
+					foreach ($categories as $cat) {
+						$q->whereRaw(
+							'CONCAT(",", categories, ",") LIKE ?',
+							['%,' . $cat . ',%']
+						);
+					}
+				});
+			}
+			$query->where(function ($q) use ($post) {
+
+			if (!empty($post->gender_id)) {
+				$q->orWhere('gender_id', $post->gender_id);
+			}
+
+			if (!empty($post->brand_id)) {
+				$q->orWhere('brand_id', $post->brand_id);
+			}
+
+			if (!empty($post->condition_id)) {
+				$q->orWhere('condition_id', $post->condition_id);
+			}
+
+			
+
+			if (!empty($post->sizes)) {
+				$q->orWhereRaw("FIND_IN_SET(?, sizes)", [$post->sizes]);
+			}
+
+			if (!empty($post->colors)) {
+				$q->orWhereRaw("FIND_IN_SET(?, colors)", [$post->colors]);
+			}
+
+			if (!empty($post->style_id)) {
+				$q->orWhere('style', $post->style_id);
+			}
+		});
+
+		$matchedSearches = $query->get();
+		//echo "<pre>";print_r($matchedSearches);exit;
+		 foreach ($matchedSearches as $search) {
+			  $postCount = DB::table('posts')
+				->where('is_active', 1)
+				->where('is_delete', 0)
+
+				->when($search->gender_id, fn($q) => $q->where('gender_id', $search->gender_id))
+				->when($search->brand_id, fn($q) => $q->where('brand_id', $search->brand_id))
+				->when($search->condition_id, fn($q) => $q->where('condition_id', $search->condition_id))
+
+				->when($search->categories, function ($q) use ($search) {
+					$q->whereRaw("FIND_IN_SET(categories, ?)", [$search->categories]);
+				})
+
+				->when($search->sizes, function ($q) use ($search) {
+					$q->whereRaw("FIND_IN_SET(sizes, ?)", [$search->sizes]);
+				})
+
+				->when($search->colors, function ($q) use ($search) {
+					$q->whereRaw("FIND_IN_SET(colors, ?)", [$search->colors]);
+				})
+
+				->count();
+
+			DB::table('user_saved_searches')
+				->where('id', $search->id)
+				->update(['matched_product_count' => $postCount]); // 👈 your column
+
+			user_notifications::create([
+				'type' => 'SAVED_SEARCH_ALERT',
+				'user_id' => $search->user_id,
+				'resource_id' => $post->id,
+				'resource_id_two'=>$search->id,
+				'title' => 'New Product Added',
+				'message' => 'New Product added to your saved search',
+			]);  
+			SendFirebaseNotification('Save Search','New post added in your saved search.',getUsersFCMTokens($search->user_id),['post_id' => $post->id, 'save_search_id' => $search->id, 'type' => 'SAVED_SEARCH_ALERT','u_id' =>$search->user_id]);
+			
+		} 
+	}
+
+
     
-}
+}  

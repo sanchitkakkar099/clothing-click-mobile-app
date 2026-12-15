@@ -320,6 +320,12 @@ if ($categoriesToProcess) {
         }
 
         try{
+			// the app may send the same payment twice (retry): return the order already saved
+			$existing = orders::where('transaction_id', $all['transaction_id'])->first();
+			if ($existing) {
+				return $this->SendResponse($existing->toAppArray(), 'Order created successfully', 200);
+			}
+
 			 		require_once('/var/www/html/vendor/stripe/stripe-php/init.php');
 //exit;
 
@@ -327,6 +333,21 @@ if ($categoriesToProcess) {
 
 			header('Content-Type: application/json');
 			$paymentIntent = $stripe->paymentIntents->retrieve($all['transaction_id'],[]);
+
+			// Take the unit now (locked, so two buyers can't both get the last one). If it has
+			// already sold, the payment is refunded and nothing else happens.
+			$unavailable = \App\Services\PostSaleService::reserve($all['product_id'], $all['variant_id'], Auth::user()->id);
+			if ($unavailable !== null) {
+				try {
+					$stripe->refunds->create(['payment_intent' => $all['transaction_id']]);
+					\Log::warning('Sold item paid for again: refunded', ['post_id' => $all['product_id'], 'variant_id' => $all['variant_id'], 'payment_intent' => $all['transaction_id']]);
+					$msg = $unavailable . ' Your payment has been refunded.';
+				} catch (\Throwable $e) {
+					\Log::error('Refund for a sold item failed', ['payment_intent' => $all['transaction_id'], 'error' => $e->getMessage()]);
+					$msg = $unavailable . ' Your payment will be refunded.';
+				}
+				return $this->SendResponse(null, $msg, 409);
+			}
 			//return json_encode($paymentIntent['currency']);
 			$name = explode(" ",$paymentIntent['shipping']['name']);
 			$address= [
@@ -425,6 +446,7 @@ if ($categoriesToProcess) {
 						"transactions"     => $transactions,
 						"note"             => "Thank you for your order!",
 						"tags"             => $orderTags,
+						"inventory_behaviour" => "decrement_obeying_policy",
 						...$pickupFulfilled,
 					],
 				];
@@ -457,14 +479,24 @@ if ($categoriesToProcess) {
 				// fall back to the old minimal order so the paid order still reaches the parent store.
 				if (empty($rese->order->id)) {
 					\Log::warning('Shopify order with customer/address rejected, retrying minimal order', ['transaction_id' => $all['transaction_id'], 'response' => substr((string) $response, 0, 500)]);
-					[$response, $rese] = $postShopifyOrder(["order" => [
+					$minimalOrder = [
 						"line_items"       => $lineItems,
 						"financial_status" => "paid",
 						"transactions"     => $transactions,
 						"note"             => "Thank you for your order!",
 						"tags"             => $orderTags,
+						"inventory_behaviour" => "decrement_obeying_policy",
 						...$pickupFulfilled,
-					]]);
+					];
+					[$response, $rese] = $postShopifyOrder(["order" => $minimalOrder]);
+
+					// Shopify has no stock left for it (out of step with the app): the buyer has paid,
+					// so record the order anyway without touching Shopify's stock
+					if (empty($rese->order->id)) {
+						\Log::warning('Shopify refused the stock-lowering order, creating it without stock change', ['transaction_id' => $all['transaction_id'], 'response' => substr((string) $response, 0, 500)]);
+						$minimalOrder['inventory_behaviour'] = 'bypass';
+						[$response, $rese] = $postShopifyOrder(["order" => $minimalOrder]);
+					}
 				}
 					// The payment is already captured at this point, so never lose the order record
 					// if Shopify rejects the request: log it and carry on with an empty Shopify order id.

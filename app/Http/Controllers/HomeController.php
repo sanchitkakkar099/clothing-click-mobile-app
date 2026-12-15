@@ -585,7 +585,7 @@ class HomeController extends Controller
                 // only active products are visible; draft/archived are hidden
                 'is_active'          => ($p->status ?? 'active') == 'active' ? 1 : 0,
 
-                'is_sold'            => 0,
+                // is_sold is worked out from the stock below, never reset blindly here
             ];
 
             /** --------------------------------
@@ -774,13 +774,17 @@ class HomeController extends Controller
             /** --------------------------------
              * MARK SOLD IF ALL QTY = 0
              * -------------------------------- */
-            if (
-                !empty($allQty) &&
-                collect($allQty)->every(fn($q) => intval($q) === 0)
-            ) {
-                $post->update([
-                    'is_sold' => 1
-                ]);
+            // every size at 0 (or below) = sold. Stock back in Shopify puts it on sale again, but
+            // never a post that was sold through the app (only the seller relisting does that).
+            if (!empty($allQty)) {
+                $soldOut = collect($allQty)->every(fn($q) => intval($q) <= 0);
+                $post->refresh();
+                if ($soldOut && (int) $post->is_sold !== 1) {
+                    $post->update(['is_sold' => 1, 'sold_at' => date('Y-m-d H:i:s')]);
+                } elseif (!$soldOut && (int) $post->is_sold === 1
+                    && !\App\orders::where('product_id', $post->id)->exists()) {
+                    $post->update(['is_sold' => 0, 'sold_at' => null]);
+                }
             }
 
             /** --------------------------------
