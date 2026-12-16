@@ -47,6 +47,7 @@ class NotificationController extends APIResponseController {
                 $postId = null;
                 $sellerId = null;
                 $senderUserId = null;
+                $orderId = null;
                 $earnedCoin = null;
                 $followRequestId = null;
                 $saveSearchId = null;
@@ -155,6 +156,25 @@ class NotificationController extends APIResponseController {
                         $postId = $notification->resource_id_two;
                         $senderUserId = $notification->resource_id;
                     }
+                }elseif($notification->type == 'ORDER_READY_FOR_PICKUP'){
+                    // store pickup order: the item and the store it is collected from
+                    $post = posts::find($notification->resource_id_two);
+                    if($post){
+                        $postId = $post->id;
+                        $postImage = posts::getImages($post->images ?? null,true);
+                        $postTitle = $post->title ?? null;
+                        $postPrice = $post->price ?? 0;
+                        $store = User::find($post->user_id);
+                        if($store){
+                            $userPhoto = ($store->photo !=null)?ResizeImage($store->photo,500,500):'';
+                            $username = $store->username ?? null;
+                            $name = $store->name ?? null;
+                            $userId = $store->id;
+                            $sellerId = $store->id;
+                        }
+                    }
+                    $order = \App\orders::find($notification->resource_id);
+                    $orderId = $order ? $order->toAppArray()['id'] : null;
                 }elseif($notification->type == 'CUSTOM_NOTIFICATION'){
                     $customNotification = custom_notifications::find($notification->resource_id);         
                     if(!$customNotification){
@@ -184,6 +204,7 @@ class NotificationController extends APIResponseController {
                     'post_id' => $postId,
                     'seller_id' => $sellerId,
                     'sender_user_id' => $senderUserId,
+                    'order_id' => $orderId,
                     'follow_request_id' => $followRequestId,
                     'earned_coin' => $earnedCoin,
                     'save_search_id' => $saveSearchId,

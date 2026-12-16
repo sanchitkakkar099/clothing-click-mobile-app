@@ -26,6 +26,8 @@ class Kernel extends ConsoleKernel
     {
         // review system: publish one-sided reviews older than REVIEW_BLIND_DAYS
         $schedule->command('reviews:publish-pending')->hourly()->withoutOverlapping();
+        // store pickup orders: "ready for pickup" push when an order becomes ready
+        $schedule->command('orders:notify-pickup-ready')->everyMinute()->withoutOverlapping();
         // $schedule->command('inspire')
         //          ->hourly();
     }
