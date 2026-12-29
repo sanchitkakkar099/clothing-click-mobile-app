@@ -56,6 +56,12 @@ return [
 		'vendor_platform_url' => env('VENDOR_PLATFORM_URL', 'https://vendor.clothingclick.ca/api/storeappInfo'),
 		'vendor_platform_key' => env('VENDOR_PLATFORM_KEY'),
 		'webhook_secret' => env('SHOPIFY_WEBHOOK_SECRET'),
+		// API secret of the parent store's custom app: signs the webhooks that app subscribed to
+		'app_secret' => env('SHOPIFY_APP_SECRET'),
+		// store pickup orders are created at this parent-store location (Settings > Pickup in store)
+		'pickup_location_id' => env('SHOPIFY_PICKUP_LOCATION_ID', 'gid://shopify/Location/66380726362'),
+		// first stable API version that creates pickup orders (orderCreate fulfillmentOrders)
+		'pickup_api_version' => env('SHOPIFY_PICKUP_API_VERSION', '2027-01'),
 	],
 
     // push notifications (FCM HTTP v1). Read through config(): env() is empty once config is cached.

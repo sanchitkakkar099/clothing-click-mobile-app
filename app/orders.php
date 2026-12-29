@@ -13,26 +13,23 @@ class orders extends Model
         'seller_id', 'buyer_id', 'product_id','currency', 'tax', 'total', 'payment_mode', 'transaction_id', 'status', 'shipping_address_id','billing_address_id','type_of_order','shopify_order_id','shopify_order_number','variant_id'
     ];
 
-    // Sent to the app with every order: pickup progress worked out from the order time.
+    // Kept for installed app versions. Pickup progress now comes from Shopify only (no timer):
+    // pickup_status purchased | pickup (ready to collect) | picked_up; pickup_at = when Shopify
+    // marked it ready; processing_at is always null (there is no Processing step any more).
     protected $appends = ['pickup_status', 'processing_at', 'pickup_at'];
-
-    // Pickup orders: "purchased" for the first 5 minutes, then "processing", and "pickup"
-    // (ready to collect) 10 minutes after the order. Null for delivery orders.
-    const PROCESSING_AFTER_MINUTES = 5;
-    const PICKUP_AFTER_MINUTES = 10;
 
     public function getProcessingAtAttribute()
     {
-        return ($this->type_of_order == 2 && $this->created_at)
-            ? $this->created_at->copy()->addMinutes(self::PROCESSING_AFTER_MINUTES)->toDateTimeString()
-            : null;
+        return null;
     }
 
     public function getPickupAtAttribute()
     {
-        return ($this->type_of_order == 2 && $this->created_at)
-            ? $this->created_at->copy()->addMinutes(self::PICKUP_AFTER_MINUTES)->toDateTimeString()
-            : null;
+        if ($this->type_of_order != 2) {
+            return null;
+        }
+        $ready = $this->checkpoints->firstWhere('checkpoint', 'ready_for_pickup');
+        return $ready ? date('Y-m-d H:i:s', strtotime($ready->reached_at)) : null;
     }
 
     // The app shows order_details.id as the order number, so send the Shopify order number
@@ -54,8 +51,8 @@ class orders extends Model
         $data = $this->toArray();
         unset($data['checkpoints']);
 
-        // Order progress: the checkpoint reached last and when each was reached. Shipping comes
-        // from Shopify (carrier updates); pickup still follows the pickup timer.
+        // Order progress: the checkpoint reached last and when each was reached, all from Shopify
+        // (carrier updates for shipping; "Ready for pickup" / picked up for pickup orders).
         // by time; same time -> in checkpoint order (a late event can share a timestamp)
         $history = $this->checkpoints->sortBy(function ($c) {
             return [strtotime($c->reached_at), \App\order_checkpoints::RANK[$c->checkpoint] ?? 0];
@@ -66,11 +63,6 @@ class orders extends Model
             $history[] = ['checkpoint' => 'purchased', 'reached_at' => $this->created_at->toIso8601String()];
         }
         $checkpoint = $this->checkpoint ?: 'purchased';
-        if ($this->pickup_status === 'pickup' && !collect($history)->contains('checkpoint', 'ready_for_pickup')) {
-            // the pickup job runs every minute; don't make the app wait for it
-            $history[] = ['checkpoint' => 'ready_for_pickup', 'reached_at' => date('c', strtotime($this->pickup_at))];
-            $checkpoint = 'ready_for_pickup';
-        }
         $data['delivery_method'] = $this->delivery_method;
         // carrier tracking (shipping orders); empty until the vendor adds tracking in Shopify
         $data['tracking_company'] = (string) ($this->tracking_company ?? '');
@@ -78,16 +70,20 @@ class orders extends Model
         $data['tracking_url'] = (string) ($this->tracking_url ?? '');
         $data['checkpoint'] = $checkpoint;
         $data['checkpoint_history'] = $history;
+        // what the app shows: status name and screen title for the checkpoint and delivery method
+        $label = \App\order_checkpoints::LABELS[$this->delivery_method][$checkpoint] ?? null;
+        $data['checkpoint_status'] = $label[0] ?? ucwords(str_replace('_', ' ', $checkpoint));
+        $data['checkpoint_title'] = $label[1] ?? $data['checkpoint_status'];
 
         $data['app_order_id'] = $this->id;
         $number = ltrim((string) $this->shopify_order_number, '#');
         if (ctype_digit($number)) {
             $data['id'] = (int) $number;
         }
-        // The app shows "status", so pickup orders send their timed progress there
-        // (Purchased -> Processing -> Pickup). The stored status is not changed.
-        if ($this->pickup_status) {
-            $data['status'] = ucfirst($this->pickup_status);
+        // The app shows "status", so pickup orders send their Shopify progress there
+        // (Purchased -> Ready for pickup -> Picked up). The stored status is not changed.
+        if ($this->type_of_order == 2) {
+            $data['status'] = $data['checkpoint_status'];
         }
         return $data;
     }
@@ -102,14 +98,10 @@ class orders extends Model
 
     public function getPickupStatusAttribute()
     {
-        if ($this->type_of_order != 2 || !$this->created_at) {
+        if ($this->type_of_order != 2) {
             return null;
         }
-        $minutes = $this->created_at->diffInMinutes(now());
-        if ($minutes >= self::PICKUP_AFTER_MINUTES) {
-            return 'pickup';
-        }
-        return $minutes >= self::PROCESSING_AFTER_MINUTES ? 'processing' : 'purchased';
+        return ['ready_for_pickup' => 'pickup', 'picked_up' => 'picked_up'][$this->checkpoint] ?? 'purchased';
     }
 
 }

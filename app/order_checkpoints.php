@@ -23,6 +23,26 @@ class order_checkpoints extends Model
         'delivered' => 3,
     ];
 
+    // What the app shows for each checkpoint: [status, screen title], by delivery method.
+    const LABELS = [
+        'pickup' => [
+            'purchased' => ['Purchased', 'Order has been purchased'],
+            'ready_for_pickup' => ['Ready for pickup', 'Order is ready for pickup'],
+            'picked_up' => ['Picked up', 'Order has been picked up'],
+        ],
+        'shipping' => [
+            'purchased' => ['Purchased', 'Order has been purchased'],
+            'in_transit' => ['On its way', 'Order is on its way'],
+            'out_for_delivery' => ['Out for delivery', 'Order is out for delivery'],
+            'delivered' => ['Delivered', 'Order has been delivered'],
+        ],
+        'local_delivery' => [
+            'purchased' => ['Purchased', 'Order has been purchased'],
+            'ready_for_delivery' => ['Ready for delivery', 'Order is ready for delivery'],
+            'delivered' => ['Delivered', 'Order has been delivered'],
+        ],
+    ];
+
     /** Record a checkpoint once. Returns true when it is new (so callers notify only once). */
     public static function reach($orderId, $checkpoint, $reachedAt = null, $source = 'app')
     {

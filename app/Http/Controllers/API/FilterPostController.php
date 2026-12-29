@@ -426,10 +426,11 @@ if ($categoriesToProcess) {
 				}
 
 				// Orders from the app are tagged (the vendor platform copies the tags to the vendor store order).
-				// A pickup order needs no shipping, so it is created already fulfilled.
+				// A pickup order is created as a real Shopify pickup order (below); its progress then comes
+				// from Shopify: "Ready for pickup" and "picked up" are pressed in the Shopify admin.
 				$isPickup = $all['type_of_order'] == 2;
 				$orderTags = $isPickup ? "Mobile App, Pickup" : "Mobile App, Delivery";
-				$pickupFulfilled = $isPickup ? ["fulfillment_status" => "fulfilled"] : [];
+				$pickupFulfilled = [];
 				$lineItems = [["variant_id"=>$all['variant_id'], "quantity"=>1]];
 				$transactions = [["kind"=> "sale", "status"=> "success", "amount"=> $paymentIntent['amount']/100]];
 				$data_to_be_passed = [
@@ -474,7 +475,25 @@ if ($categoriesToProcess) {
 					return [$response, json_decode($response)];
 				};
 
-				[$response, $rese] = $postShopifyOrder($data_to_be_passed);
+				$rese = null;
+				$response = '';
+				if ($isPickup) {
+					$pickupOrder = app(\App\Services\ShopifyPickupService::class)->createPickupOrder([
+						'variant_id' => $all['variant_id'],
+						'email' => Auth::user()->email,
+						'address' => $billingAddr,
+						'amount' => $paymentIntent['amount'] / 100,
+						'currency' => $paymentIntent['currency'],
+						'transaction_id' => $all['transaction_id'],
+					]);
+					if ($pickupOrder) {
+						$rese = (object) ['order' => (object) $pickupOrder];
+					}
+				}
+				// delivery orders, and a pickup order Shopify refused (logged): the REST order as before
+				if (empty($rese->order->id)) {
+					[$response, $rese] = $postShopifyOrder($data_to_be_passed);
+				}
 
 				// If Shopify rejects the full order (e.g. an address it cannot validate), log why and
 				// fall back to the old minimal order so the paid order still reaches the parent store.
