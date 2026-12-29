@@ -37,6 +37,8 @@ class NotifyPickupReady extends Command
                 continue;
             }
 
+            \App\order_checkpoints::reach($order->id, 'ready_for_pickup', $order->created_at->copy()->addMinutes(orders::PICKUP_AFTER_MINUTES), 'pickup_timer');
+
             try {
                 $this->notifyBuyer($order);
                 $sent++;

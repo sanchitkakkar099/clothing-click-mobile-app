@@ -38,9 +38,43 @@ class orders extends Model
     // The app shows order_details.id as the order number, so send the Shopify order number
     // there (#1108 -> 1108) and keep our own id in app_order_id. Orders without a Shopify
     // number keep their own id.
+    public function checkpoints()
+    {
+        return $this->hasMany('App\order_checkpoints', 'order_id', 'id')->orderBy('reached_at')->orderBy('id');
+    }
+
+    // type_of_order: 1 = shipping, 2 = pickup, 3 = local delivery
+    public function getDeliveryMethodAttribute()
+    {
+        return [1 => 'shipping', 2 => 'pickup', 3 => 'local_delivery'][(int) $this->type_of_order] ?? 'shipping';
+    }
+
     public function toAppArray()
     {
         $data = $this->toArray();
+        unset($data['checkpoints']);
+
+        // Order progress: the checkpoint reached last and when each was reached. Shipping comes
+        // from Shopify (carrier updates); pickup still follows the pickup timer.
+        // by time; same time -> in checkpoint order (a late event can share a timestamp)
+        $history = $this->checkpoints->sortBy(function ($c) {
+            return [strtotime($c->reached_at), \App\order_checkpoints::RANK[$c->checkpoint] ?? 0];
+        })->map(function ($c) {
+            return ['checkpoint' => $c->checkpoint, 'reached_at' => $c->reached_at ? date('c', strtotime($c->reached_at)) : null];
+        })->values()->all();
+        if (empty($history) && $this->created_at) {
+            $history[] = ['checkpoint' => 'purchased', 'reached_at' => $this->created_at->toIso8601String()];
+        }
+        $checkpoint = $this->checkpoint ?: 'purchased';
+        if ($this->pickup_status === 'pickup' && !collect($history)->contains('checkpoint', 'ready_for_pickup')) {
+            // the pickup job runs every minute; don't make the app wait for it
+            $history[] = ['checkpoint' => 'ready_for_pickup', 'reached_at' => date('c', strtotime($this->pickup_at))];
+            $checkpoint = 'ready_for_pickup';
+        }
+        $data['delivery_method'] = $this->delivery_method;
+        $data['checkpoint'] = $checkpoint;
+        $data['checkpoint_history'] = $history;
+
         $data['app_order_id'] = $this->id;
         $number = ltrim((string) $this->shopify_order_number, '#');
         if (ctype_digit($number)) {

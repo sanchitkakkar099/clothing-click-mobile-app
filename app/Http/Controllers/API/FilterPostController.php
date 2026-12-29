@@ -29,6 +29,7 @@ use App\category;
 use App\size;
 use App\color;
 use App\orders;
+use App\order_checkpoints;
 use App\shipping_details;
 use App\store_details;
 use App\user_addresses;
@@ -524,6 +525,8 @@ if ($categoriesToProcess) {
 				'type_of_order' => $all['type_of_order'],
 			]);
         
+			order_checkpoints::reach($order->id, 'purchased', $order->created_at, 'app');
+
 			// Also create the order in the vendor's own Shopify store (only for connected vendors;
 			// parent-store-only products are skipped). Never lets a vendor-store problem fail the order.
 			try {
