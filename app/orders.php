@@ -72,6 +72,10 @@ class orders extends Model
             $checkpoint = 'ready_for_pickup';
         }
         $data['delivery_method'] = $this->delivery_method;
+        // carrier tracking (shipping orders); empty until the vendor adds tracking in Shopify
+        $data['tracking_company'] = (string) ($this->tracking_company ?? '');
+        $data['tracking_number'] = (string) ($this->tracking_number ?? '');
+        $data['tracking_url'] = (string) ($this->tracking_url ?? '');
         $data['checkpoint'] = $checkpoint;
         $data['checkpoint_history'] = $history;
 
